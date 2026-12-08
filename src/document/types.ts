@@ -1,0 +1,246 @@
+export type CoverStyle = 'linen' | 'leather' | 'pastel' | 'kraft';
+
+export type PaperPattern = 'plain' | 'lined' | 'grid' | 'dots';
+
+export type PageType = 'freeform' | 'diary' | 'scrapbook' | 'bullet';
+
+export type TextFontId = 'handwriting' | 'script' | 'serif' | 'clean';
+
+export type PhotoFrameStyle = 'clean' | 'rounded' | 'polaroid' | 'taped';
+
+export type StickyNoteStyle = 'classic' | 'torn' | 'taped';
+
+export type DecorativeVariant =
+  | 'washi_tape'
+  | 'ribbon_banner'
+  | 'wax_seal'
+  | 'paper_clip'
+  | 'divider_line';
+
+export type PageObjectType =
+  | 'text'
+  | 'photo'
+  | 'sticker'
+  | 'sticky_note'
+  | 'drawing'
+  | 'decorative';
+
+export interface PageDimensions {
+  width: number;
+  height: number;
+}
+
+export interface Position {
+  x: number;
+  y: number;
+}
+
+export interface Dimensions {
+  width: number;
+  height: number;
+}
+
+export interface PaperBackground {
+  backgroundId: string;
+  label: string;
+  color: string;
+  pattern: PaperPattern;
+  patternColor: string;
+  textureOpacity: number;
+  themeAssetId?: string;
+}
+
+export interface Journal {
+  id: string;
+  title: string;
+  subtitle?: string;
+  coverStyle: CoverStyle;
+  coverColor: string;
+  accentColor: string;
+  defaultBackground: PaperBackground;
+  pageIds: string[];
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface NormalizedCropRect {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+export interface BasePageObject {
+  id: string;
+  name?: string;
+  objectType: PageObjectType;
+  position: Position;
+  dimensions: Dimensions;
+  rotation: number;
+  layerOrder: number;
+  opacity: number;
+  locked?: boolean;
+}
+
+export interface TextObjectContent {
+  text: string;
+  fontId: TextFontId;
+  fontSize: number;
+  color: string;
+  align: 'left' | 'center' | 'right';
+  highlightColor?: string;
+}
+
+export interface PhotoObjectContent {
+  assetId: string;
+  sourceWidth: number;
+  sourceHeight: number;
+  crop: NormalizedCropRect;
+  frameStyle: PhotoFrameStyle;
+  caption?: string;
+}
+
+export interface StickerObjectContent {
+  stickerId: string;
+  flipX?: boolean;
+}
+
+export interface StickyNoteObjectContent {
+  text: string;
+  noteColor: string;
+  textColor: string;
+  fontId: TextFontId;
+  style: StickyNoteStyle;
+}
+
+export interface DrawingPoint {
+  x: number;
+  y: number;
+}
+
+export interface DrawingStroke {
+  points: DrawingPoint[];
+  color: string;
+  strokeWidth: number;
+}
+
+export interface DrawingObjectContent {
+  baseWidth: number;
+  baseHeight: number;
+  strokes: DrawingStroke[];
+}
+
+export interface DecorativeObjectContent {
+  variant: DecorativeVariant;
+  primaryColor: string;
+  secondaryColor?: string;
+  label?: string;
+}
+
+export interface TextObject extends BasePageObject {
+  objectType: 'text';
+  content: TextObjectContent;
+}
+
+export interface PhotoObject extends BasePageObject {
+  objectType: 'photo';
+  content: PhotoObjectContent;
+}
+
+export interface StickerObject extends BasePageObject {
+  objectType: 'sticker';
+  content: StickerObjectContent;
+}
+
+export interface StickyNoteObject extends BasePageObject {
+  objectType: 'sticky_note';
+  content: StickyNoteObjectContent;
+}
+
+export interface DrawingObject extends BasePageObject {
+  objectType: 'drawing';
+  content: DrawingObjectContent;
+}
+
+export interface DecorativeObject extends BasePageObject {
+  objectType: 'decorative';
+  content: DecorativeObjectContent;
+}
+
+export type PageObject =
+  | TextObject
+  | PhotoObject
+  | StickerObject
+  | StickyNoteObject
+  | DrawingObject
+  | DecorativeObject;
+
+export interface JournalPage {
+  schemaVersion: 1;
+  id: string;
+  journalId: string;
+  orderIndex: number;
+  pageType: PageType;
+  title: string;
+  entryDate: string;
+  background: PaperBackground;
+  dimensions: PageDimensions;
+  objects: PageObject[];
+  thumbnailAssetId?: string;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export type PageDocument = JournalPage;
+
+export type LocalAssetKind = 'photo' | 'thumbnail' | 'export';
+
+export interface LocalAsset {
+  id: string;
+  journalId: string;
+  kind: LocalAssetKind;
+  relativePath: string;
+  mimeType: string;
+  width: number;
+  height: number;
+  byteSize: number;
+  createdAt: number;
+}
+
+export interface StickerDefinition {
+  id: string;
+  name: string;
+  category: StickerCategory;
+  emoji: string;
+  tint: string;
+  badgeColor: string;
+  defaultWidth: number;
+  defaultHeight: number;
+}
+
+export type StickerCategory =
+  | 'botanical'
+  | 'cozy'
+  | 'washi_tape'
+  | 'moods'
+  | 'seasonal';
+
+export interface DecorativePreset {
+  id: string;
+  name: string;
+  variant: DecorativeVariant;
+  primaryColor: string;
+  secondaryColor?: string;
+  label?: string;
+  defaultWidth: number;
+  defaultHeight: number;
+}
+
+export interface PageTemplate {
+  id: string;
+  name: string;
+  description: string;
+  pageType: PageType;
+  background: PaperBackground;
+  createObjects: () => PageObject[];
+}

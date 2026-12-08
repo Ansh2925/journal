@@ -1,0 +1,611 @@
+import { Ionicons } from '@expo/vector-icons';
+import { router, useLocalSearchParams } from 'expo-router';
+import React, { useState } from 'react';
+import {
+  Alert,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TextInput,
+  View,
+} from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
+import { COVER_PRESETS, PAPER_BACKGROUNDS } from '@/document/constants';
+import { PAGE_TEMPLATES } from '@/document/templates';
+import { CoverStyle, Journal, PaperBackground } from '@/document/types';
+import { useLibraryStore } from '@/store/useLibraryStore';
+import { DIARY_THEME, getTextColorForBackground } from '@/theme/diaryTheme';
+
+const COVER_STYLES: { id: CoverStyle; label: string }[] = [
+  { id: 'linen', label: 'Linen' },
+  { id: 'pastel', label: 'Pastel' },
+  { id: 'leather', label: 'Leather' },
+  { id: 'kraft', label: 'Kraft' },
+];
+
+export default function JournalCoverSettingsScreen() {
+  const { journalId } = useLocalSearchParams<{ journalId?: string }>();
+  const journals = useLibraryStore((state) => state.journals);
+  const existingJournal = journalId
+    ? journals.find((item) => item.id === journalId)
+    : undefined;
+
+  return (
+    <JournalCoverSettingsForm
+      key={existingJournal?.id ?? 'new'}
+      existingJournal={existingJournal}
+    />
+  );
+}
+
+function JournalCoverSettingsForm({
+  existingJournal,
+}: {
+  existingJournal?: Journal;
+}) {
+  const createNewJournal = useLibraryStore((state) => state.createNewJournal);
+  const updateJournalSettings = useLibraryStore(
+    (state) => state.updateJournalSettings
+  );
+  const removeJournal = useLibraryStore((state) => state.removeJournal);
+
+  const isEditing = Boolean(existingJournal);
+
+  const [title, setTitle] = useState(existingJournal?.title ?? '');
+  const [subtitle, setSubtitle] = useState(existingJournal?.subtitle ?? '');
+  const [coverStyle, setCoverStyle] = useState<CoverStyle>(
+    existingJournal?.coverStyle ?? COVER_PRESETS[0].coverStyle
+  );
+  const [coverColor, setCoverColor] = useState(
+    existingJournal?.coverColor ?? COVER_PRESETS[0].coverColor
+  );
+  const [accentColor, setAccentColor] = useState(
+    existingJournal?.accentColor ?? COVER_PRESETS[0].accentColor
+  );
+  const [defaultBackground, setDefaultBackground] = useState<PaperBackground>(
+    existingJournal?.defaultBackground ?? PAPER_BACKGROUNDS[0]
+  );
+  const [initialTemplateId, setInitialTemplateId] = useState<string>(
+    PAGE_TEMPLATES[1].id
+  );
+  const [isSaving, setIsSaving] = useState(false);
+
+  const previewTextColor = getTextColorForBackground(coverColor);
+
+  async function handleSave() {
+    if (isSaving) return;
+    setIsSaving(true);
+    try {
+      if (existingJournal) {
+        await updateJournalSettings({
+          ...existingJournal,
+          title: title.trim() || 'Untitled Journal',
+          subtitle: subtitle.trim() || undefined,
+          coverStyle,
+          coverColor,
+          accentColor,
+          defaultBackground,
+        });
+        router.back();
+      } else {
+        const { journal } = await createNewJournal({
+          title: title.trim() || 'My Quiet Diary',
+          subtitle: subtitle.trim() || undefined,
+          coverStyle,
+          coverColor,
+          accentColor,
+          defaultBackground,
+          initialTemplateId,
+        });
+        router.replace(`/journal/${journal.id}`);
+      }
+    } finally {
+      setIsSaving(false);
+    }
+  }
+
+  function handleDelete() {
+    if (!existingJournal) return;
+    Alert.alert(
+      'Delete Journal?',
+      `Remove "${existingJournal.title}" and all of its pages from this device?`,
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Delete',
+          style: 'destructive',
+          onPress: async () => {
+            await removeJournal(existingJournal.id);
+            router.replace('/');
+          },
+        },
+      ]
+    );
+  }
+
+  return (
+    <SafeAreaView style={styles.safeArea} edges={['top', 'bottom']}>
+      <View style={styles.header}>
+        <Pressable onPress={() => router.back()} style={styles.headerBtn}>
+          <Ionicons name="close" size={22} color={DIARY_THEME.inkPrimary} />
+        </Pressable>
+        <Text style={styles.headerTitle}>
+          {isEditing ? 'Cover & Settings' : 'New Journal'}
+        </Text>
+        <Pressable
+          disabled={isSaving}
+          onPress={() => void handleSave()}
+          style={styles.saveBtn}
+        >
+          <Text style={styles.saveBtnText}>
+            {isSaving ? 'Saving...' : isEditing ? 'Save' : 'Create'}
+          </Text>
+        </Pressable>
+      </View>
+
+      <ScrollView
+        contentContainerStyle={styles.scrollContent}
+        showsVerticalScrollIndicator={false}
+      >
+        {/* Live cover preview */}
+        <View style={styles.previewWrapper}>
+          <View style={[styles.previewBook, { backgroundColor: coverColor }]}>
+            <View style={[styles.previewSpine, { backgroundColor: accentColor }]} />
+            <View style={[styles.previewRibbon, { backgroundColor: accentColor }]} />
+            <Text style={[styles.previewStyleTag, { color: previewTextColor }]}>
+              {coverStyle.toUpperCase()}
+            </Text>
+            <View>
+              <Text
+                numberOfLines={2}
+                style={[styles.previewTitle, { color: previewTextColor }]}
+              >
+                {title.trim() || 'My Quiet Diary'}
+              </Text>
+              {subtitle.trim() ? (
+                <Text
+                  numberOfLines={1}
+                  style={[styles.previewSubtitle, { color: previewTextColor }]}
+                >
+                  {subtitle.trim()}
+                </Text>
+              ) : null}
+            </View>
+          </View>
+        </View>
+
+        {/* Title & subtitle */}
+        <View style={styles.section}>
+          <Text style={styles.sectionLabel}>Journal Title</Text>
+          <TextInput
+            value={title}
+            onChangeText={setTitle}
+            placeholder="e.g. Autumn Reflections, Daily Notes"
+            placeholderTextColor={DIARY_THEME.inkMuted}
+            style={styles.input}
+          />
+
+          <Text style={[styles.sectionLabel, { marginTop: 14 }]}>
+            Subtitle (Optional)
+          </Text>
+          <TextInput
+            value={subtitle}
+            onChangeText={setSubtitle}
+            placeholder="e.g. 2026 • Personal Pages"
+            placeholderTextColor={DIARY_THEME.inkMuted}
+            style={styles.input}
+          />
+        </View>
+
+        {/* Cover color presets */}
+        <View style={styles.section}>
+          <Text style={styles.sectionLabel}>Cover Palette</Text>
+          <View style={styles.swatchRow}>
+            {COVER_PRESETS.map((preset) => {
+              const selected =
+                coverColor === preset.coverColor && accentColor === preset.accentColor;
+              return (
+                <Pressable
+                  key={preset.id}
+                  onPress={() => {
+                    setCoverColor(preset.coverColor);
+                    setAccentColor(preset.accentColor);
+                    setCoverStyle(preset.coverStyle);
+                  }}
+                  style={[
+                    styles.swatchItem,
+                    selected && styles.swatchItemSelected,
+                  ]}
+                >
+                  <View
+                    style={[
+                      styles.swatchCircle,
+                      { backgroundColor: preset.coverColor },
+                    ]}
+                  >
+                    <View
+                      style={[
+                        styles.swatchAccent,
+                        { backgroundColor: preset.accentColor },
+                      ]}
+                    />
+                  </View>
+                  <Text style={styles.swatchName} numberOfLines={1}>
+                    {preset.name}
+                  </Text>
+                </Pressable>
+              );
+            })}
+          </View>
+        </View>
+
+        {/* Cover material style */}
+        <View style={styles.section}>
+          <Text style={styles.sectionLabel}>Cover Material</Text>
+          <View style={styles.pillRow}>
+            {COVER_STYLES.map((item) => {
+              const active = coverStyle === item.id;
+              return (
+                <Pressable
+                  key={item.id}
+                  onPress={() => setCoverStyle(item.id)}
+                  style={[styles.choicePill, active && styles.choicePillActive]}
+                >
+                  <Text
+                    style={[
+                      styles.choicePillText,
+                      active && styles.choicePillTextActive,
+                    ]}
+                  >
+                    {item.label}
+                  </Text>
+                </Pressable>
+              );
+            })}
+          </View>
+        </View>
+
+        {/* Default paper background */}
+        <View style={styles.section}>
+          <Text style={styles.sectionLabel}>Default Paper Style</Text>
+          <ScrollView horizontal showsHorizontalScrollIndicator={false}>
+            <View style={styles.paperRow}>
+              {PAPER_BACKGROUNDS.map((paper) => {
+                const active =
+                  defaultBackground.backgroundId === paper.backgroundId;
+                return (
+                  <Pressable
+                    key={paper.backgroundId}
+                    onPress={() => setDefaultBackground(paper)}
+                    style={[
+                      styles.paperChip,
+                      active && styles.paperChipActive,
+                    ]}
+                  >
+                    <View
+                      style={[
+                        styles.paperSwatch,
+                        { backgroundColor: paper.color },
+                      ]}
+                    />
+                    <Text style={styles.paperLabel}>{paper.label}</Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+          </ScrollView>
+        </View>
+
+        {/* First page template (create mode only) */}
+        {!isEditing ? (
+          <View style={styles.section}>
+            <Text style={styles.sectionLabel}>First Page Template</Text>
+            <View style={styles.templateList}>
+              {PAGE_TEMPLATES.map((tpl) => {
+                const active = initialTemplateId === tpl.id;
+                return (
+                  <Pressable
+                    key={tpl.id}
+                    onPress={() => setInitialTemplateId(tpl.id)}
+                    style={[
+                      styles.templateCard,
+                      active && styles.templateCardActive,
+                    ]}
+                  >
+                    <View
+                      style={[
+                        styles.templateDot,
+                        { backgroundColor: tpl.background.color },
+                      ]}
+                    />
+                    <View style={{ flex: 1 }}>
+                      <Text style={styles.templateTitle}>{tpl.name}</Text>
+                      <Text style={styles.templateDesc}>{tpl.description}</Text>
+                    </View>
+                    {active ? (
+                      <Ionicons
+                        name="checkmark-circle"
+                        size={20}
+                        color={DIARY_THEME.accentTerracotta}
+                      />
+                    ) : null}
+                  </Pressable>
+                );
+              })}
+            </View>
+          </View>
+        ) : (
+          <Pressable onPress={handleDelete} style={styles.deleteBtn}>
+            <Ionicons
+              name="trash-outline"
+              size={18}
+              color={DIARY_THEME.accentDanger}
+            />
+            <Text style={styles.deleteBtnText}>Delete This Journal</Text>
+          </Pressable>
+        )}
+      </ScrollView>
+    </SafeAreaView>
+  );
+}
+
+const styles = StyleSheet.create({
+  safeArea: {
+    flex: 1,
+    backgroundColor: DIARY_THEME.bgDesk,
+  },
+  header: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 18,
+    paddingVertical: 12,
+    borderBottomWidth: 1,
+    borderBottomColor: DIARY_THEME.borderWarm,
+  },
+  headerBtn: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    backgroundColor: DIARY_THEME.bgCard,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  headerTitle: {
+    fontSize: 17,
+    fontWeight: '700',
+    color: DIARY_THEME.inkPrimary,
+  },
+  saveBtn: {
+    backgroundColor: DIARY_THEME.accentTerracotta,
+    paddingHorizontal: 16,
+    paddingVertical: 8,
+    borderRadius: 999,
+  },
+  saveBtnText: {
+    color: '#FFFDF8',
+    fontSize: 14,
+    fontWeight: '700',
+  },
+  scrollContent: {
+    padding: 20,
+    paddingBottom: 40,
+  },
+  previewWrapper: {
+    alignItems: 'center',
+    marginBottom: 24,
+  },
+  previewBook: {
+    width: 176,
+    height: 230,
+    borderTopLeftRadius: 8,
+    borderBottomLeftRadius: 8,
+    borderTopRightRadius: 20,
+    borderBottomRightRadius: 20,
+    paddingLeft: 24,
+    paddingRight: 16,
+    paddingVertical: 18,
+    justifyContent: 'space-between',
+    overflow: 'hidden',
+    shadowColor: DIARY_THEME.shadowColor,
+    shadowOpacity: 0.18,
+    shadowRadius: 14,
+    shadowOffset: { width: 0, height: 8 },
+    elevation: 6,
+  },
+  previewSpine: {
+    position: 'absolute',
+    left: 0,
+    top: 0,
+    bottom: 0,
+    width: 14,
+  },
+  previewRibbon: {
+    position: 'absolute',
+    right: 24,
+    top: 0,
+    width: 10,
+    height: 30,
+    borderBottomLeftRadius: 4,
+    borderBottomRightRadius: 4,
+  },
+  previewStyleTag: {
+    fontSize: 10,
+    fontWeight: '700',
+    letterSpacing: 1,
+    opacity: 0.72,
+  },
+  previewTitle: {
+    fontSize: 21,
+    fontWeight: '700',
+    lineHeight: 26,
+  },
+  previewSubtitle: {
+    fontSize: 12,
+    marginTop: 4,
+    opacity: 0.8,
+  },
+  section: {
+    marginBottom: 22,
+  },
+  sectionLabel: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: DIARY_THEME.inkSecondary,
+    marginBottom: 8,
+  },
+  input: {
+    backgroundColor: DIARY_THEME.bgCard,
+    borderWidth: 1,
+    borderColor: DIARY_THEME.borderWarm,
+    borderRadius: 14,
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+    fontSize: 15,
+    color: DIARY_THEME.inkPrimary,
+  },
+  swatchRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 10,
+  },
+  swatchItem: {
+    width: 78,
+    alignItems: 'center',
+    padding: 8,
+    borderRadius: 12,
+    backgroundColor: DIARY_THEME.bgCard,
+    borderWidth: 1,
+    borderColor: DIARY_THEME.borderWarm,
+  },
+  swatchItemSelected: {
+    borderColor: DIARY_THEME.accentTerracotta,
+    borderWidth: 2,
+  },
+  swatchCircle: {
+    width: 38,
+    height: 38,
+    borderRadius: 10,
+    overflow: 'hidden',
+    borderWidth: 1,
+    borderColor: 'rgba(0,0,0,0.08)',
+    marginBottom: 6,
+  },
+  swatchAccent: {
+    width: 9,
+    height: '100%',
+  },
+  swatchName: {
+    fontSize: 11,
+    color: DIARY_THEME.inkPrimary,
+    fontWeight: '600',
+  },
+  pillRow: {
+    flexDirection: 'row',
+    gap: 8,
+  },
+  choicePill: {
+    flex: 1,
+    paddingVertical: 10,
+    borderRadius: 12,
+    backgroundColor: DIARY_THEME.bgCard,
+    borderWidth: 1,
+    borderColor: DIARY_THEME.borderWarm,
+    alignItems: 'center',
+  },
+  choicePillActive: {
+    backgroundColor: DIARY_THEME.accentTerracotta,
+    borderColor: DIARY_THEME.accentTerracotta,
+  },
+  choicePillText: {
+    fontSize: 13,
+    fontWeight: '600',
+    color: DIARY_THEME.inkPrimary,
+  },
+  choicePillTextActive: {
+    color: '#FFFDF8',
+  },
+  paperRow: {
+    flexDirection: 'row',
+    gap: 10,
+  },
+  paperChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    paddingHorizontal: 12,
+    paddingVertical: 9,
+    borderRadius: 12,
+    backgroundColor: DIARY_THEME.bgCard,
+    borderWidth: 1,
+    borderColor: DIARY_THEME.borderWarm,
+  },
+  paperChipActive: {
+    borderColor: DIARY_THEME.accentTerracotta,
+    borderWidth: 2,
+  },
+  paperSwatch: {
+    width: 20,
+    height: 20,
+    borderRadius: 6,
+    borderWidth: 1,
+    borderColor: DIARY_THEME.borderStrong,
+  },
+  paperLabel: {
+    fontSize: 13,
+    fontWeight: '600',
+    color: DIARY_THEME.inkPrimary,
+  },
+  templateList: {
+    gap: 10,
+  },
+  templateCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    backgroundColor: DIARY_THEME.bgCard,
+    borderWidth: 1,
+    borderColor: DIARY_THEME.borderWarm,
+    borderRadius: 14,
+    padding: 12,
+  },
+  templateCardActive: {
+    borderColor: DIARY_THEME.accentTerracotta,
+    borderWidth: 2,
+  },
+  templateDot: {
+    width: 32,
+    height: 40,
+    borderRadius: 6,
+    borderWidth: 1,
+    borderColor: DIARY_THEME.borderStrong,
+  },
+  templateTitle: {
+    fontSize: 14,
+    fontWeight: '700',
+    color: DIARY_THEME.inkPrimary,
+  },
+  templateDesc: {
+    fontSize: 12,
+    color: DIARY_THEME.inkSecondary,
+    marginTop: 2,
+  },
+  deleteBtn: {
+    marginTop: 8,
+    flexDirection: 'row',
+    justifyContent: 'center',
+    alignItems: 'center',
+    gap: 8,
+    paddingVertical: 14,
+    borderRadius: 14,
+    backgroundColor: '#FBEBEB',
+    borderWidth: 1,
+    borderColor: '#EBC7C7',
+  },
+  deleteBtnText: {
+    fontSize: 14,
+    fontWeight: '700',
+    color: DIARY_THEME.accentDanger,
+  },
+});

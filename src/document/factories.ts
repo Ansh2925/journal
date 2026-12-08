@@ -1,0 +1,356 @@
+import { COVER_PRESETS, LOGICAL_PAGE_DIMENSIONS, PAPER_BACKGROUNDS } from './constants';
+import { getDecorativePresetById } from './decoratives';
+import { getStickerById } from './stickers';
+import { getTemplateById } from './templates';
+import {
+  CoverStyle,
+  DecorativeObject,
+  DecorativeVariant,
+  DrawingObject,
+  DrawingStroke,
+  Journal,
+  JournalPage,
+  PageObject,
+  PageType,
+  PaperBackground,
+  PhotoObject,
+  StickerObject,
+  StickyNoteObject,
+  TextFontId,
+  TextObject,
+} from './types';
+
+export function generateId(prefix: string): string {
+  const timePart = Date.now().toString(36);
+  const randPart = Math.random().toString(36).slice(2, 9);
+  return `${prefix}_${timePart}_${randPart}`;
+}
+
+export function formatIsoDate(timestamp: number = Date.now()): string {
+  const d = new Date(timestamp);
+  const year = d.getFullYear();
+  const month = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${year}-${month}-${day}`;
+}
+
+export interface CreateJournalInput {
+  title: string;
+  subtitle?: string;
+  coverStyle?: CoverStyle;
+  coverColor?: string;
+  accentColor?: string;
+  defaultBackground?: PaperBackground;
+}
+
+export function createJournal(input: CreateJournalInput): Journal {
+  const now = Date.now();
+  const defaultPreset = COVER_PRESETS[0];
+
+  return {
+    id: generateId('jrn'),
+    title: input.title.trim() || 'My Diary',
+    subtitle: input.subtitle?.trim() || undefined,
+    coverStyle: input.coverStyle ?? defaultPreset.coverStyle,
+    coverColor: input.coverColor ?? defaultPreset.coverColor,
+    accentColor: input.accentColor ?? defaultPreset.accentColor,
+    defaultBackground: input.defaultBackground ?? PAPER_BACKGROUNDS[0],
+    pageIds: [],
+    createdAt: now,
+    updatedAt: now,
+  };
+}
+
+export interface CreatePageInput {
+  journalId: string;
+  orderIndex: number;
+  title?: string;
+  pageType?: PageType;
+  background?: PaperBackground;
+  templateId?: string;
+  objects?: PageObject[];
+}
+
+export function createJournalPage(input: CreatePageInput): JournalPage {
+  const now = Date.now();
+  const template = input.templateId ? getTemplateById(input.templateId) : undefined;
+  const objects = input.objects ?? (template ? template.createObjects() : []);
+
+  return {
+    schemaVersion: 1,
+    id: generateId('page'),
+    journalId: input.journalId,
+    orderIndex: input.orderIndex,
+    pageType: input.pageType ?? template?.pageType ?? 'freeform',
+    title: input.title?.trim() || `Page ${input.orderIndex + 1}`,
+    entryDate: formatIsoDate(now),
+    background: input.background ?? template?.background ?? PAPER_BACKGROUNDS[0],
+    dimensions: { ...LOGICAL_PAGE_DIMENSIONS },
+    objects,
+    createdAt: now,
+    updatedAt: now,
+  };
+}
+
+export function createTextObject(
+  layerOrder: number,
+  overrides?: Partial<TextObject['content']>
+): TextObject {
+  return {
+    id: generateId('txt'),
+    objectType: 'text',
+    position: { x: 540, y: 420 },
+    dimensions: { width: 680, height: 220 },
+    rotation: 0,
+    layerOrder,
+    opacity: 1,
+    content: {
+      text: overrides?.text ?? 'Tap to write...',
+      fontId: overrides?.fontId ?? 'handwriting',
+      fontSize: overrides?.fontSize ?? 38,
+      color: overrides?.color ?? '#3A2F28',
+      align: overrides?.align ?? 'left',
+      highlightColor: overrides?.highlightColor,
+    },
+  };
+}
+
+export function createStickyNoteObject(
+  layerOrder: number,
+  options?: {
+    text?: string;
+    noteColor?: string;
+    textColor?: string;
+    fontId?: TextFontId;
+  }
+): StickyNoteObject {
+  return {
+    id: generateId('note'),
+    objectType: 'sticky_note',
+    position: { x: 540, y: 740 },
+    dimensions: { width: 360, height: 320 },
+    rotation: -0.04,
+    layerOrder,
+    opacity: 1,
+    content: {
+      text: options?.text ?? 'A gentle note to remember...',
+      noteColor: options?.noteColor ?? '#FCECA8',
+      textColor: options?.textColor ?? '#4A3B2C',
+      fontId: options?.fontId ?? 'handwriting',
+      style: 'taped',
+    },
+  };
+}
+
+export function createStickerObject(stickerId: string, layerOrder: number): StickerObject {
+  const def = getStickerById(stickerId);
+  return {
+    id: generateId('stk'),
+    objectType: 'sticker',
+    position: { x: 540, y: 760 },
+    dimensions: {
+      width: def?.defaultWidth ?? 170,
+      height: def?.defaultHeight ?? 170,
+    },
+    rotation: 0,
+    layerOrder,
+    opacity: 1,
+    content: {
+      stickerId,
+    },
+  };
+}
+
+export function createPhotoObject(
+  assetId: string,
+  sourceWidth: number,
+  sourceHeight: number,
+  layerOrder: number
+): PhotoObject {
+  const aspect = sourceHeight > 0 ? sourceWidth / sourceHeight : 1;
+  const targetWidth = 460;
+  const targetHeight = Math.max(240, Math.min(620, Math.round(targetWidth / aspect)));
+
+  return {
+    id: generateId('pic'),
+    objectType: 'photo',
+    position: { x: 540, y: 720 },
+    dimensions: { width: targetWidth, height: targetHeight },
+    rotation: -0.02,
+    layerOrder,
+    opacity: 1,
+    content: {
+      assetId,
+      sourceWidth,
+      sourceHeight,
+      crop: { x: 0, y: 0, width: 1, height: 1 },
+      frameStyle: 'polaroid',
+    },
+  };
+}
+
+export function createDrawingObject(
+  layerOrder: number,
+  params: {
+    centerX: number;
+    centerY: number;
+    width: number;
+    height: number;
+    strokes: DrawingStroke[];
+  }
+): DrawingObject {
+  const safeWidth = Math.max(40, params.width);
+  const safeHeight = Math.max(40, params.height);
+  return {
+    id: generateId('drw'),
+    objectType: 'drawing',
+    position: { x: params.centerX, y: params.centerY },
+    dimensions: { width: safeWidth, height: safeHeight },
+    rotation: 0,
+    layerOrder,
+    opacity: 1,
+    content: {
+      baseWidth: safeWidth,
+      baseHeight: safeHeight,
+      strokes: params.strokes,
+    },
+  };
+}
+
+export function createDrawingFromLogicalStroke(
+  layerOrder: number,
+  logicalPoints: { x: number; y: number }[],
+  color: string,
+  strokeWidth: number
+): DrawingObject {
+  const pad = Math.max(16, strokeWidth * 1.5);
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+
+  for (const pt of logicalPoints) {
+    if (pt.x < minX) minX = pt.x;
+    if (pt.y < minY) minY = pt.y;
+    if (pt.x > maxX) maxX = pt.x;
+    if (pt.y > maxY) maxY = pt.y;
+  }
+
+  minX -= pad;
+  minY -= pad;
+  maxX += pad;
+  maxY += pad;
+
+  const width = Math.max(40, maxX - minX);
+  const height = Math.max(40, maxY - minY);
+  const localPoints = logicalPoints.map((pt) => ({
+    x: pt.x - minX,
+    y: pt.y - minY,
+  }));
+
+  return createDrawingObject(layerOrder, {
+    centerX: minX + width / 2,
+    centerY: minY + height / 2,
+    width,
+    height,
+    strokes: [{ points: localPoints, color, strokeWidth }],
+  });
+}
+
+export function appendLogicalStrokeToDrawing(
+  existing: DrawingObject,
+  logicalPoints: { x: number; y: number }[],
+  color: string,
+  strokeWidth: number
+): DrawingObject {
+  const pad = Math.max(16, strokeWidth * 1.5);
+  const oldLeft = existing.position.x - existing.dimensions.width / 2;
+  const oldTop = existing.position.y - existing.dimensions.height / 2;
+  const sx = existing.dimensions.width / Math.max(1, existing.content.baseWidth);
+  const sy = existing.dimensions.height / Math.max(1, existing.content.baseHeight);
+
+  // Convert existing strokes back into logical page space
+  const existingLogicalStrokes = existing.content.strokes.map((stroke) => ({
+    ...stroke,
+    points: stroke.points.map((pt) => ({
+      x: oldLeft + pt.x * sx,
+      y: oldTop + pt.y * sy,
+    })),
+  }));
+
+  const allStrokes = [
+    ...existingLogicalStrokes,
+    { points: logicalPoints, color, strokeWidth },
+  ];
+
+  let minX = oldLeft;
+  let minY = oldTop;
+  let maxX = oldLeft + existing.dimensions.width;
+  let maxY = oldTop + existing.dimensions.height;
+
+  for (const pt of logicalPoints) {
+    if (pt.x - pad < minX) minX = pt.x - pad;
+    if (pt.y - pad < minY) minY = pt.y - pad;
+    if (pt.x + pad > maxX) maxX = pt.x + pad;
+    if (pt.y + pad > maxY) maxY = pt.y + pad;
+  }
+
+  const width = Math.max(40, maxX - minX);
+  const height = Math.max(40, maxY - minY);
+
+  return {
+    ...existing,
+    position: { x: minX + width / 2, y: minY + height / 2 },
+    dimensions: { width, height },
+    rotation: 0,
+    content: {
+      baseWidth: width,
+      baseHeight: height,
+      strokes: allStrokes.map((stroke) => ({
+        ...stroke,
+        points: stroke.points.map((pt) => ({
+          x: pt.x - minX,
+          y: pt.y - minY,
+        })),
+      })),
+    },
+  };
+}
+
+export function createDecorativeObject(
+  layerOrder: number,
+  presetIdOrVariant?: string | DecorativeVariant
+): DecorativeObject {
+  const preset = presetIdOrVariant ? getDecorativePresetById(presetIdOrVariant) : undefined;
+  return {
+    id: generateId('dec'),
+    objectType: 'decorative',
+    position: { x: 540, y: 520 },
+    dimensions: {
+      width: preset?.defaultWidth ?? 260,
+      height: preset?.defaultHeight ?? 54,
+    },
+    rotation: preset?.variant === 'washi_tape' ? -0.06 : 0,
+    layerOrder,
+    opacity: 1,
+    content: {
+      variant: preset?.variant ?? 'washi_tape',
+      primaryColor: preset?.primaryColor ?? '#EBB6BE',
+      secondaryColor: preset?.secondaryColor ?? '#F7DDE1',
+      label: preset?.label,
+    },
+  };
+}
+
+export function clonePageObject(source: PageObject, nextLayerOrder: number): PageObject {
+  const cloned = JSON.parse(JSON.stringify(source)) as PageObject;
+  return {
+    ...cloned,
+    id: generateId(source.objectType.slice(0, 3)),
+    layerOrder: nextLayerOrder,
+    position: {
+      x: Math.min(LOGICAL_PAGE_DIMENSIONS.width - 80, source.position.x + 36),
+      y: Math.min(LOGICAL_PAGE_DIMENSIONS.height - 80, source.position.y + 36),
+    },
+  };
+}
