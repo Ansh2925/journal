@@ -16,12 +16,23 @@ import { getTextColorForBackground } from '@/theme/diaryTheme';
 import { SkiaObjectNode } from './SkiaObjectNode';
 import { buildPaperPatternPath, buildSkiaParagraph } from './skiaHelpers';
 
+export interface LiveTextBoxOverride {
+  id: string;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  rotation: number;
+}
+
 interface SkiaPageCanvasProps {
   page: JournalPage;
   width: number;
   height: number;
   imagesByAssetId: Record<string, SkImage>;
   selectedObjectId?: string | null;
+  editingTextObjectId?: string | null;
+  liveTextBoxOverride?: LiveTextBoxOverride | null;
   activeLiveTransform?: DerivedValue<Transforms3d>;
   liveStrokeSvgPath?: SharedValue<string>;
   liveStrokeColor?: string;
@@ -34,6 +45,8 @@ export function SkiaPageCanvas({
   height,
   imagesByAssetId,
   selectedObjectId = null,
+  editingTextObjectId = null,
+  liveTextBoxOverride = null,
   activeLiveTransform,
   liveStrokeSvgPath,
   liveStrokeColor = '#3A2F28',
@@ -111,21 +124,46 @@ export function SkiaPageCanvas({
         />
 
         {/* Ordered page objects */}
-        {orderedObjects.map((obj) => (
-          <SkiaObjectNode
-            key={obj.id}
-            object={obj}
-            scale={scale}
-            skImage={
-              obj.objectType === 'photo'
-                ? imagesByAssetId[obj.content.assetId]
-                : undefined
-            }
-            liveTransform={
-              selectedObjectId === obj.id ? activeLiveTransform : undefined
-            }
-          />
-        ))}
+        {orderedObjects.map((obj) => {
+          const isResizingText =
+            liveTextBoxOverride !== null &&
+            liveTextBoxOverride.id === obj.id &&
+            obj.objectType === 'text';
+
+          const effectiveObject = isResizingText
+            ? {
+                ...obj,
+                position: {
+                  x: liveTextBoxOverride.x,
+                  y: liveTextBoxOverride.y,
+                },
+                dimensions: {
+                  width: liveTextBoxOverride.width,
+                  height: liveTextBoxOverride.height,
+                },
+                rotation: liveTextBoxOverride.rotation,
+              }
+            : obj;
+
+          return (
+            <SkiaObjectNode
+              key={obj.id}
+              object={effectiveObject}
+              scale={scale}
+              skImage={
+                obj.objectType === 'photo'
+                  ? imagesByAssetId[obj.content.assetId]
+                  : undefined
+              }
+              liveTransform={
+                selectedObjectId === obj.id && !isResizingText
+                  ? activeLiveTransform
+                  : undefined
+              }
+              isEditingText={editingTextObjectId === obj.id}
+            />
+          );
+        })}
 
         {/* Active in-progress drawing stroke (UI-thread path string) */}
         {liveStrokeSvgPath ? (

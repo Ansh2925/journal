@@ -193,3 +193,15 @@ export const STICKY_NOTE_COLORS: string[] = [
 
 export const DRAWING_STROKE_WIDTHS: number[] = [4, 8, 14, 22];
 
+export const TEXT_HIGHLIGHT_PALETTE: (string | undefined)[] = [
+  undefined,
+  '#FFF2A6', // Sunny highlighter
+  '#FADCE0', // Blush tint
+  '#DCECE2', // Mint highlight
+  '#DDF0FA', // Sky highlight
+  '#E8E0F7', // Lavender highlight
+];
+
+export const TEXT_FONT_SIZES: number[] = [18, 24, 30, 38, 46, 56, 72];
+
+

@@ -89,6 +89,13 @@ export interface TextObjectContent {
   color: string;
   align: 'left' | 'center' | 'right';
   highlightColor?: string;
+  bold?: boolean;
+  italic?: boolean;
+  underline?: boolean;
+  strikethrough?: boolean;
+  lineHeightMultiplier?: number;
+  paragraphSpacing?: number;
+  listMode?: 'none' | 'bullet';
 }
 
 export interface PhotoObjectContent {

@@ -6,15 +6,22 @@ import {
   ActivityIndicator,
   Alert,
   AppState,
-  Dimensions,
+  Keyboard,
   Modal,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
   Text,
   TextInput,
+  useWindowDimensions,
   View,
 } from 'react-native';
+import Animated, {
+  useAnimatedStyle,
+  useSharedValue,
+  withTiming,
+} from 'react-native-reanimated';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useSkiaImageMap } from '@/canvas/useSkiaImageMap';
 import {
@@ -41,19 +48,20 @@ import {
   PageObject,
   PhotoFrameStyle,
   TextFontId,
+  TextObjectContent,
 } from '@/document/types';
 import { ContextualObjectBar } from '@/editor/ContextualObjectBar';
 import { DrawToolbar } from '@/editor/DrawToolbar';
 import { InteractiveCanvas } from '@/editor/InteractiveCanvas';
 import { LayerPanel } from '@/editor/LayerPanel';
+import { TextFormattingToolbar } from '@/editor/TextFormattingToolbar';
 import { useEditorStore } from '@/store/useEditorStore';
 import { useLibraryStore } from '@/store/useLibraryStore';
 import { DIARY_THEME } from '@/theme/diaryTheme';
 
-const { width: SCREEN_WIDTH, height: SCREEN_HEIGHT } = Dimensions.get('window');
-
 export default function JournalPageEditorScreen() {
   const { pageId } = useLocalSearchParams<{ pageId: string }>();
+  const { width: windowWidth, height: windowHeight } = useWindowDimensions();
 
   const activePage = useEditorStore((state) => state.activePage);
   const selectedObjectId = useEditorStore((state) => state.selectedObjectId);
@@ -74,6 +82,12 @@ export default function JournalPageEditorScreen() {
   const updateBackground = useEditorStore((state) => state.updateBackground);
   const addObject = useEditorStore((state) => state.addObject);
   const updateObject = useEditorStore((state) => state.updateObject);
+  const commitHistoryCheckpoint = useEditorStore(
+    (state) => state.commitHistoryCheckpoint
+  );
+  const updateObjectSilent = useEditorStore(
+    (state) => state.updateObjectSilent
+  );
   const updateObjectTransform = useEditorStore(
     (state) => state.updateObjectTransform
   );
@@ -107,12 +121,23 @@ export default function JournalPageEditorScreen() {
   const [drawStrokeWidth, setDrawStrokeWidth] = useState(8);
   const activeDrawingIdRef = useRef<string | null>(null);
 
-  // Text / Sticky Note / Banner composer modal state
+  // Inline text editing + keyboard tracking
+  const [editingTextObjectId, setEditingTextObjectId] = useState<string | null>(
+    null
+  );
+  const editingTextIdRef = useRef<string | null>(null);
+  const [keyboardHeight, setKeyboardHeight] = useState(0);
+  const [baseRootHeight, setBaseRootHeight] = useState(windowHeight);
+  const [currentRootHeight, setCurrentRootHeight] = useState(windowHeight);
+  const [stageBounds, setStageBounds] = useState({ y: 64, height: 480 });
+  const canvasShiftY = useSharedValue(0);
+
+  // Sticky Note / Banner composer modal state
   const [textModalOpen, setTextModalOpen] = useState(false);
   const [editingObjectId, setEditingObjectId] = useState<string | null>(null);
-  const [composerMode, setComposerMode] = useState<
-    'text' | 'sticky_note' | 'banner'
-  >('text');
+  const [composerMode, setComposerMode] = useState<'sticky_note' | 'banner'>(
+    'sticky_note'
+  );
   const [draftText, setDraftText] = useState('');
   const [draftFontId, setDraftFontId] = useState<TextFontId>('handwriting');
   const [draftColor, setDraftColor] = useState(INK_COLOR_PALETTE[0]);
@@ -136,6 +161,43 @@ export default function JournalPageEditorScreen() {
     };
   }, [flushDraft]);
 
+  useEffect(() => {
+    editingTextIdRef.current = editingTextObjectId;
+  }, [editingTextObjectId]);
+
+  useEffect(() => {
+    const showEvent =
+      Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow';
+    const hideEvent =
+      Platform.OS === 'ios' ? 'keyboardWillHide' : 'keyboardDidHide';
+
+    const showSub = Keyboard.addListener(showEvent, (e) => {
+      setKeyboardHeight(e.endCoordinates.height);
+    });
+    const hideSub = Keyboard.addListener(hideEvent, () => {
+      setKeyboardHeight(0);
+      if (Platform.OS === 'android' && editingTextIdRef.current) {
+        const id = editingTextIdRef.current;
+        editingTextIdRef.current = null;
+        setEditingTextObjectId(null);
+        const latestPage = useEditorStore.getState().activePage;
+        const target = latestPage?.objects.find((o) => o.id === id);
+        if (
+          target &&
+          target.objectType === 'text' &&
+          target.content.text.trim().length === 0
+        ) {
+          useEditorStore.getState().deleteObject(target.id);
+        }
+      }
+    });
+
+    return () => {
+      showSub.remove();
+      hideSub.remove();
+    };
+  }, []);
+
   const assetsById = useMemo(() => {
     const map: Record<string, LocalAsset> = {};
     for (const asset of assets) {
@@ -156,9 +218,19 @@ export default function JournalPageEditorScreen() {
     return findOverlappingObjects(activePage.objects, selectedObjectId).length;
   }, [activePage, selectedObjectId]);
 
+  const isKeyboardOpen = keyboardHeight > 0;
+  const windowResizedDelta = Math.max(0, baseRootHeight - currentRootHeight);
+  const keyboardToolbarBottom = Math.max(
+    0,
+    keyboardHeight - windowResizedDelta
+  );
+
   // Fit 1080x1520 page cleanly inside editor stage
-  const maxStageWidth = SCREEN_WIDTH - 24;
-  const maxStageHeight = Math.max(300, SCREEN_HEIGHT - 245);
+  const maxStageWidth = windowWidth - 24;
+  const maxStageHeight = Math.max(
+    300,
+    (baseRootHeight || windowHeight) - 255
+  );
   const aspect = LOGICAL_PAGE_DIMENSIONS.width / LOGICAL_PAGE_DIMENSIONS.height;
   let canvasWidth = maxStageWidth;
   let canvasHeight = Math.round(canvasWidth / aspect);
@@ -166,8 +238,66 @@ export default function JournalPageEditorScreen() {
     canvasHeight = maxStageHeight;
     canvasWidth = Math.round(canvasHeight * aspect);
   }
+  const canvasScale = Math.min(
+    canvasWidth / LOGICAL_PAGE_DIMENSIONS.width,
+    canvasHeight / LOGICAL_PAGE_DIMENSIONS.height
+  );
+
+  // Keep active inline text box cleanly visible above keyboard & formatting bar
+  useEffect(() => {
+    if (!isKeyboardOpen || !editingTextObjectId || !activePage) {
+      canvasShiftY.set(withTiming(0, { duration: 200 }));
+      return;
+    }
+
+    const editingObj = activePage.objects.find(
+      (o) => o.id === editingTextObjectId
+    );
+    if (!editingObj) {
+      canvasShiftY.set(withTiming(0, { duration: 200 }));
+      return;
+    }
+
+    const canvasTopOnScreen =
+      stageBounds.y + Math.max(0, (stageBounds.height - canvasHeight) / 2);
+    const boxBottomOnScreen =
+      canvasTopOnScreen +
+      (editingObj.position.y + editingObj.dimensions.height / 2) * canvasScale;
+    const boxTopOnScreen =
+      canvasTopOnScreen +
+      (editingObj.position.y - editingObj.dimensions.height / 2) * canvasScale;
+
+    const toolbarReserve = 68;
+    const visibleBottomLimit = windowHeight - keyboardHeight - toolbarReserve;
+    const overflow = boxBottomOnScreen - visibleBottomLimit;
+
+    if (overflow > 0) {
+      const maxUpShift = Math.max(0, boxTopOnScreen - (stageBounds.y + 8));
+      const shift = Math.min(overflow + 12, maxUpShift + 80);
+      canvasShiftY.set(withTiming(-shift, { duration: 220 }));
+    } else {
+      canvasShiftY.set(withTiming(0, { duration: 200 }));
+    }
+  }, [
+    activePage,
+    canvasHeight,
+    canvasScale,
+    canvasShiftY,
+    editingTextObjectId,
+    isKeyboardOpen,
+    keyboardHeight,
+    stageBounds.height,
+    stageBounds.y,
+    windowHeight,
+  ]);
+
+  const stageAnimatedStyle = useAnimatedStyle(() => ({
+    transform: [{ translateY: canvasShiftY.get() }],
+  }));
 
   async function handleBack() {
+    setEditingTextObjectId(null);
+    Keyboard.dismiss();
     const journalId = activePage?.journalId;
     await closeEditor();
     if (journalId) {
@@ -177,6 +307,8 @@ export default function JournalPageEditorScreen() {
   }
 
   async function handleManualSave() {
+    setEditingTextObjectId(null);
+    Keyboard.dismiss();
     const saved = await commitSave();
     if (saved) {
       await loadJournalPages(saved.journalId);
@@ -184,6 +316,8 @@ export default function JournalPageEditorScreen() {
   }
 
   function enterDrawMode() {
+    setEditingTextObjectId(null);
+    Keyboard.dismiss();
     selectObject(null);
     setActiveToolSheet('none');
     activeDrawingIdRef.current = null;
@@ -208,8 +342,8 @@ export default function JournalPageEditorScreen() {
       const existingId = activeDrawingIdRef.current;
       const existingObj = existingId
         ? currentPage.objects.find(
-            (o) => o.id === existingId && o.objectType === 'drawing'
-          )
+          (o) => o.id === existingId && o.objectType === 'drawing'
+        )
         : undefined;
 
       if (existingObj && existingObj.objectType === 'drawing') {
@@ -233,20 +367,77 @@ export default function JournalPageEditorScreen() {
     [addObject, drawColor, drawStrokeWidth, selectObject, updateObject]
   );
 
-  function openNewTextModal() {
-    setComposerMode('text');
-    setEditingObjectId(null);
-    setDraftText('');
-    setDraftFontId('handwriting');
-    setDraftColor(
-      activePage?.background.backgroundId === 'midnight-sky'
-        ? '#FBF6EE'
-        : INK_COLOR_PALETTE[0]
-    );
-    setTextModalOpen(true);
+  function handleAddNewText() {
+    if (!activePage) return;
+    setIsDrawingMode(false);
+    setActiveToolSheet('none');
+    const created = createTextObject(activePage.objects.length + 1, {
+      text: '',
+      fontId: 'handwriting',
+      fontSize: 38,
+      color:
+        activePage.background.backgroundId === 'midnight-sky'
+          ? '#FBF6EE'
+          : INK_COLOR_PALETTE[0],
+    });
+    addObject(created);
+    commitHistoryCheckpoint();
+    setEditingTextObjectId(created.id);
   }
 
+  const handleStartEditingText = useCallback(
+    (obj: PageObject) => {
+      if (obj.objectType !== 'text' || obj.locked) return;
+      commitHistoryCheckpoint();
+      selectObject(obj.id);
+      setEditingTextObjectId(obj.id);
+    },
+    [commitHistoryCheckpoint, selectObject]
+  );
+
+  const handleChangeInlineText = useCallback(
+    (objectId: string, nextText: string) => {
+      updateObjectSilent(objectId, (obj) =>
+        obj.objectType === 'text'
+          ? { ...obj, content: { ...obj.content, text: nextText } }
+          : obj
+      );
+    },
+    [updateObjectSilent]
+  );
+
+  const handleFinishEditingText = useCallback(() => {
+    const currentEditingId = editingTextObjectId;
+    setEditingTextObjectId(null);
+    Keyboard.dismiss();
+
+    if (!currentEditingId) return;
+    const latestPage = useEditorStore.getState().activePage;
+    const target = latestPage?.objects.find((o) => o.id === currentEditingId);
+    if (
+      target &&
+      target.objectType === 'text' &&
+      target.content.text.trim().length === 0
+    ) {
+      deleteObject(target.id);
+    }
+  }, [deleteObject, editingTextObjectId]);
+
+  const handleUpdateSelectedTextContent = useCallback(
+    (patch: Partial<TextObjectContent>) => {
+      if (!selectedObject || selectedObject.objectType !== 'text') return;
+      updateObject(selectedObject.id, (obj) =>
+        obj.objectType === 'text'
+          ? { ...obj, content: { ...obj.content, ...patch } }
+          : obj
+      );
+    },
+    [selectedObject, updateObject]
+  );
+
   function openNewStickyNoteModal() {
+    setEditingTextObjectId(null);
+    Keyboard.dismiss();
     setComposerMode('sticky_note');
     setEditingObjectId(null);
     setDraftText('');
@@ -256,32 +447,32 @@ export default function JournalPageEditorScreen() {
     setTextModalOpen(true);
   }
 
-  const openEditForObject = useCallback((obj: PageObject) => {
-    if (obj.objectType === 'text') {
-      setComposerMode('text');
-      setEditingObjectId(obj.id);
-      setDraftText(obj.content.text);
-      setDraftFontId(obj.content.fontId);
-      setDraftColor(obj.content.color);
-      setTextModalOpen(true);
-    } else if (obj.objectType === 'sticky_note') {
-      setComposerMode('sticky_note');
-      setEditingObjectId(obj.id);
-      setDraftText(obj.content.text);
-      setDraftFontId(obj.content.fontId);
-      setDraftColor(obj.content.textColor);
-      setDraftNoteColor(obj.content.noteColor);
-      setTextModalOpen(true);
-    } else if (
-      obj.objectType === 'decorative' &&
-      obj.content.variant === 'ribbon_banner'
-    ) {
-      setComposerMode('banner');
-      setEditingObjectId(obj.id);
-      setDraftText(obj.content.label ?? '');
-      setTextModalOpen(true);
-    }
-  }, []);
+  const openEditForObject = useCallback(
+    (obj: PageObject) => {
+      if (obj.objectType === 'text') {
+        handleStartEditingText(obj);
+        return;
+      }
+      if (obj.objectType === 'sticky_note') {
+        setComposerMode('sticky_note');
+        setEditingObjectId(obj.id);
+        setDraftText(obj.content.text);
+        setDraftFontId(obj.content.fontId);
+        setDraftColor(obj.content.textColor);
+        setDraftNoteColor(obj.content.noteColor);
+        setTextModalOpen(true);
+      } else if (
+        obj.objectType === 'decorative' &&
+        obj.content.variant === 'ribbon_banner'
+      ) {
+        setComposerMode('banner');
+        setEditingObjectId(obj.id);
+        setDraftText(obj.content.label ?? '');
+        setTextModalOpen(true);
+      }
+    },
+    [handleStartEditingText]
+  );
 
   function handleConfirmTextComposer() {
     const trimmed = draftText.trim();
@@ -292,17 +483,6 @@ export default function JournalPageEditorScreen() {
 
     if (editingObjectId) {
       updateObject(editingObjectId, (obj) => {
-        if (obj.objectType === 'text') {
-          return {
-            ...obj,
-            content: {
-              ...obj.content,
-              text: trimmed,
-              fontId: draftFontId,
-              color: draftColor,
-            },
-          };
-        }
         if (obj.objectType === 'sticky_note') {
           return {
             ...obj,
@@ -326,14 +506,6 @@ export default function JournalPageEditorScreen() {
         }
         return obj;
       });
-    } else if (composerMode === 'text') {
-      addObject(
-        createTextObject(activePage.objects.length + 1, {
-          text: trimmed,
-          fontId: draftFontId,
-          color: draftColor,
-        })
-      );
     } else if (composerMode === 'sticky_note') {
       addObject(
         createStickyNoteObject(activePage.objects.length + 1, {
@@ -350,6 +522,8 @@ export default function JournalPageEditorScreen() {
 
   async function handleInsertPhoto() {
     if (!activePage) return;
+    setEditingTextObjectId(null);
+    Keyboard.dismiss();
     const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
     if (!permission.granted) {
       Alert.alert(
@@ -385,7 +559,7 @@ export default function JournalPageEditorScreen() {
   }
 
   function nudgeSelected(dx: number, dy: number) {
-    if (!selectedObject) return;
+    if (!selectedObject || selectedObject.locked) return;
     updateObject(selectedObject.id, (obj) => ({
       ...obj,
       position: {
@@ -410,15 +584,6 @@ export default function JournalPageEditorScreen() {
     );
   }
 
-  function handleToggleStickerFlip() {
-    if (!selectedObject || selectedObject.objectType !== 'sticker') return;
-    updateObject(selectedObject.id, (obj) =>
-      obj.objectType === 'sticker'
-        ? { ...obj, content: { ...obj.content, flipX: !obj.content.flipX } }
-        : obj
-    );
-  }
-
   if (isLoading || !activePage) {
     return (
       <SafeAreaView style={styles.safeArea}>
@@ -430,8 +595,23 @@ export default function JournalPageEditorScreen() {
     );
   }
 
+  const showTextFormattingBar =
+    selectedObject?.objectType === 'text' &&
+    !selectedObject.locked &&
+    !isDrawingMode;
+
   return (
-    <SafeAreaView style={styles.safeArea} edges={['top', 'bottom']}>
+    <SafeAreaView
+      style={styles.safeArea}
+      edges={['top', 'bottom']}
+      onLayout={(e) => {
+        const h = e.nativeEvent.layout.height;
+        setCurrentRootHeight(h);
+        if (!isKeyboardOpen && h > baseRootHeight - 40) {
+          setBaseRootHeight(h);
+        }
+      }}
+    >
       {/* Minimal floating top chrome */}
       <View style={styles.topBar}>
         <Pressable onPress={() => void handleBack()} style={styles.pillBtn}>
@@ -512,118 +692,163 @@ export default function JournalPageEditorScreen() {
       ) : null}
 
       {/* Freeform Skia canvas stage */}
-      <View style={styles.stage}>
-        <InteractiveCanvas
-          page={activePage}
-          width={canvasWidth}
-          height={canvasHeight}
-          imagesByAssetId={imagesByAssetId}
-          selectedObjectId={selectedObjectId}
-          isDrawingMode={isDrawingMode}
-          drawColor={drawColor}
-          drawStrokeWidth={drawStrokeWidth}
-          gesturesEnabled={!textModalOpen && activeToolSheet === 'none'}
-          onSelectObject={selectObject}
-          onDoubleTapObject={openEditForObject}
-          onCommitTransform={updateObjectTransform}
-          onCompleteStroke={handleCompleteStroke}
-        />
+      <View
+        style={styles.stage}
+        onLayout={(e) => {
+          const { y, height } = e.nativeEvent.layout;
+          setStageBounds({ y, height });
+        }}
+      >
+        <Animated.View style={stageAnimatedStyle}>
+          <InteractiveCanvas
+            page={activePage}
+            width={canvasWidth}
+            height={canvasHeight}
+            imagesByAssetId={imagesByAssetId}
+            selectedObjectId={selectedObjectId}
+            editingTextObjectId={editingTextObjectId}
+            isDrawingMode={isDrawingMode}
+            drawColor={drawColor}
+            drawStrokeWidth={drawStrokeWidth}
+            gesturesEnabled={!textModalOpen && activeToolSheet === 'none'}
+            onSelectObject={selectObject}
+            onDoubleTapObject={openEditForObject}
+            onStartEditingText={handleStartEditingText}
+            onChangeInlineText={handleChangeInlineText}
+            onFinishEditingText={handleFinishEditingText}
+            onCommitTransform={updateObjectTransform}
+            onDeleteObject={deleteObject}
+            onToggleLockObject={toggleLockObject}
+            onCompleteStroke={handleCompleteStroke}
+          />
+        </Animated.View>
       </View>
 
-      {/* Contextual toolbar when an object is selected */}
-      {selectedObject && !isDrawingMode ? (
+      {/* Contextual toolbar (hidden while keyboard is open to keep focus on text formatting) */}
+      {selectedObject && !isDrawingMode && !isKeyboardOpen ? (
         <ContextualObjectBar
           object={selectedObject}
           overlappingCount={overlappingCount}
-          onEdit={openEditForObject}
+          // onEdit={openEditForObject}
           onDuplicate={() => duplicateObject(selectedObject.id)}
           onBringForward={() => bringForward(selectedObject.id)}
           onSendBackward={() => sendBackward(selectedObject.id)}
           onBringToFront={() => bringToFront(selectedObject.id)}
           onSendToBack={() => sendToBack(selectedObject.id)}
-          onToggleLock={() => toggleLockObject(selectedObject.id)}
+          // onToggleLock={() => toggleLockObject(selectedObject.id)}
           onCycleOverlap={cycleOverlappingSelection}
           onOpenLayers={() => setActiveToolSheet('layers')}
-          onDelete={() => deleteObject(selectedObject.id)}
           onNudge={nudgeSelected}
           onCyclePhotoFrame={handleCyclePhotoFrame}
-          onToggleStickerFlip={handleToggleStickerFlip}
         />
       ) : null}
 
-      {/* Bottom dock OR Drawing toolbar */}
-      {isDrawingMode ? (
-        <DrawToolbar
-          drawColor={drawColor}
-          drawStrokeWidth={drawStrokeWidth}
-          canUndo={past.length > 0}
-          onSelectColor={setDrawColor}
-          onSelectStrokeWidth={setDrawStrokeWidth}
-          onUndo={undo}
-          onDone={exitDrawMode}
+      {/* Text formatting toolbar: docked above main toolbar when keyboard closed, above keyboard when open */}
+      {showTextFormattingBar && !isKeyboardOpen ? (
+        <TextFormattingToolbar
+          content={selectedObject.content}
+          isKeyboardOpen={false}
+          isEditingText={Boolean(editingTextObjectId)}
+          onUpdateContent={handleUpdateSelectedTextContent}
+          onStartEditing={() => handleStartEditingText(selectedObject)}
+          onDoneEditing={handleFinishEditingText}
         />
-      ) : (
-        <View style={styles.bottomDock}>
-          <Pressable onPress={openNewTextModal} style={styles.dockItem}>
-            <Ionicons name="text" size={19} color={DIARY_THEME.inkPrimary} />
-            <Text style={styles.dockLabel}>Text</Text>
-          </Pressable>
+      ) : null}
 
-          <Pressable onPress={() => void handleInsertPhoto()} style={styles.dockItem}>
-            <Ionicons name="image-outline" size={19} color={DIARY_THEME.inkPrimary} />
-            <Text style={styles.dockLabel}>Photo</Text>
-          </Pressable>
+      {/* Bottom dock OR Drawing toolbar (hidden when keyboard is open) */}
+      {!isKeyboardOpen ? (
+        isDrawingMode ? (
+          <DrawToolbar
+            drawColor={drawColor}
+            drawStrokeWidth={drawStrokeWidth}
+            canUndo={past.length > 0}
+            onSelectColor={setDrawColor}
+            onSelectStrokeWidth={setDrawStrokeWidth}
+            onUndo={undo}
+            onDone={exitDrawMode}
+          />
+        ) : (
+          <View style={styles.bottomDock}>
+            <Pressable onPress={handleAddNewText} style={styles.dockItem}>
+              <Ionicons name="text" size={19} color={DIARY_THEME.inkPrimary} />
+              <Text style={styles.dockLabel}>Text</Text>
+            </Pressable>
 
-          <Pressable
-            onPress={() =>
-              router.push({
-                pathname: '/assets',
-                params: { journalId: activePage.journalId },
-              })
-            }
-            style={styles.dockItem}
-          >
-            <Ionicons name="happy-outline" size={19} color={DIARY_THEME.inkPrimary} />
-            <Text style={styles.dockLabel}>Sticker</Text>
-          </Pressable>
+            <Pressable onPress={() => void handleInsertPhoto()} style={styles.dockItem}>
+              <Ionicons name="image-outline" size={19} color={DIARY_THEME.inkPrimary} />
+              <Text style={styles.dockLabel}>Photo</Text>
+            </Pressable>
 
-          <Pressable onPress={openNewStickyNoteModal} style={styles.dockItem}>
-            <Ionicons name="document-outline" size={19} color={DIARY_THEME.inkPrimary} />
-            <Text style={styles.dockLabel}>Note</Text>
-          </Pressable>
+            <Pressable
+              onPress={() =>
+                router.push({
+                  pathname: '/assets',
+                  params: { journalId: activePage.journalId },
+                })
+              }
+              style={styles.dockItem}
+            >
+              <Ionicons name="happy-outline" size={19} color={DIARY_THEME.inkPrimary} />
+              <Text style={styles.dockLabel}>Sticker</Text>
+            </Pressable>
 
-          <Pressable onPress={enterDrawMode} style={styles.dockItem}>
-            <Ionicons name="brush-outline" size={19} color={DIARY_THEME.inkPrimary} />
-            <Text style={styles.dockLabel}>Draw</Text>
-          </Pressable>
+            <Pressable onPress={openNewStickyNoteModal} style={styles.dockItem}>
+              <Ionicons name="document-outline" size={19} color={DIARY_THEME.inkPrimary} />
+              <Text style={styles.dockLabel}>Note</Text>
+            </Pressable>
 
-          <Pressable
-            onPress={() =>
-              setActiveToolSheet(
-                activeToolSheet === 'decorative' ? 'none' : 'decorative'
-              )
-            }
-            style={styles.dockItem}
-          >
-            <Ionicons name="ribbon-outline" size={19} color={DIARY_THEME.inkPrimary} />
-            <Text style={styles.dockLabel}>Decor</Text>
-          </Pressable>
+            <Pressable onPress={enterDrawMode} style={styles.dockItem}>
+              <Ionicons name="brush-outline" size={19} color={DIARY_THEME.inkPrimary} />
+              <Text style={styles.dockLabel}>Draw</Text>
+            </Pressable>
 
-          <Pressable
-            onPress={() =>
-              setActiveToolSheet(activeToolSheet === 'paper' ? 'none' : 'paper')
-            }
-            style={styles.dockItem}
-          >
-            <Ionicons
-              name="color-palette-outline"
-              size={19}
-              color={DIARY_THEME.inkPrimary}
-            />
-            <Text style={styles.dockLabel}>Paper</Text>
-          </Pressable>
+            <Pressable
+              onPress={() =>
+                setActiveToolSheet(
+                  activeToolSheet === 'decorative' ? 'none' : 'decorative'
+                )
+              }
+              style={styles.dockItem}
+            >
+              <Ionicons name="ribbon-outline" size={19} color={DIARY_THEME.inkPrimary} />
+              <Text style={styles.dockLabel}>Decor</Text>
+            </Pressable>
+
+            <Pressable
+              onPress={() =>
+                setActiveToolSheet(activeToolSheet === 'paper' ? 'none' : 'paper')
+              }
+              style={styles.dockItem}
+            >
+              <Ionicons
+                name="color-palette-outline"
+                size={19}
+                color={DIARY_THEME.inkPrimary}
+              />
+              <Text style={styles.dockLabel}>Paper</Text>
+            </Pressable>
+          </View>
+        )
+      ) : null}
+
+      {/* Keyboard-attached text formatting toolbar */}
+      {showTextFormattingBar && isKeyboardOpen ? (
+        <View
+          style={[
+            styles.keyboardToolbarOverlay,
+            { bottom: keyboardToolbarBottom },
+          ]}
+        >
+          <TextFormattingToolbar
+            content={selectedObject.content}
+            isKeyboardOpen
+            isEditingText={Boolean(editingTextObjectId)}
+            onUpdateContent={handleUpdateSelectedTextContent}
+            onStartEditing={() => handleStartEditingText(selectedObject)}
+            onDoneEditing={handleFinishEditingText}
+          />
         </View>
-      )}
+      ) : null}
 
       {/* Layer management panel */}
       <LayerPanel
@@ -652,7 +877,7 @@ export default function JournalPageEditorScreen() {
           style={styles.modalBackdrop}
           onPress={() => setActiveToolSheet('none')}
         >
-          <Pressable style={styles.sheetCard} onPress={() => {}}>
+          <Pressable style={styles.sheetCard} onPress={() => { }}>
             <Text style={styles.sheetTitle}>Decorative Scrapbook Elements</Text>
             <View style={styles.decorGrid}>
               {DECORATIVE_PRESETS.map((preset) => (
@@ -694,7 +919,7 @@ export default function JournalPageEditorScreen() {
           style={styles.modalBackdrop}
           onPress={() => setActiveToolSheet('none')}
         >
-          <Pressable style={styles.sheetCard} onPress={() => {}}>
+          <Pressable style={styles.sheetCard} onPress={() => { }}>
             <Text style={styles.sheetTitle}>Paper Background</Text>
             <ScrollView horizontal showsHorizontalScrollIndicator={false}>
               <View style={styles.paperList}>
@@ -744,7 +969,7 @@ export default function JournalPageEditorScreen() {
         </Pressable>
       </Modal>
 
-      {/* Text / Sticky Note / Banner composer modal */}
+      {/* Sticky Note / Banner composer modal */}
       <Modal
         visible={textModalOpen}
         transparent
@@ -758,11 +983,7 @@ export default function JournalPageEditorScreen() {
                 <Text style={styles.cancelText}>Cancel</Text>
               </Pressable>
               <Text style={styles.sheetTitle}>
-                {composerMode === 'text'
-                  ? 'Diary Text'
-                  : composerMode === 'sticky_note'
-                    ? 'Sticky Note'
-                    : 'Banner Label'}
+                {composerMode === 'sticky_note' ? 'Sticky Note' : 'Banner Label'}
               </Text>
               <Pressable onPress={handleConfirmTextComposer}>
                 <Text style={styles.doneText}>Done</Text>
@@ -812,26 +1033,14 @@ export default function JournalPageEditorScreen() {
                   </View>
                 </ScrollView>
 
-                <Text style={styles.pickerLabel}>
-                  {composerMode === 'sticky_note' ? 'Note Color' : 'Ink Color'}
-                </Text>
+                <Text style={styles.pickerLabel}>Note Color</Text>
                 <View style={styles.colorDots}>
-                  {(composerMode === 'sticky_note'
-                    ? STICKY_NOTE_COLORS
-                    : INK_COLOR_PALETTE
-                  ).map((hex) => {
-                    const selected =
-                      composerMode === 'sticky_note'
-                        ? draftNoteColor === hex
-                        : draftColor === hex;
+                  {STICKY_NOTE_COLORS.map((hex) => {
+                    const selected = draftNoteColor === hex;
                     return (
                       <Pressable
                         key={hex}
-                        onPress={() =>
-                          composerMode === 'sticky_note'
-                            ? setDraftNoteColor(hex)
-                            : setDraftColor(hex)
-                        }
+                        onPress={() => setDraftNoteColor(hex)}
                         style={[
                           styles.colorDot,
                           { backgroundColor: hex },
@@ -871,6 +1080,8 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     paddingHorizontal: 16,
     paddingVertical: 8,
+    zIndex: 30,
+    backgroundColor: DIARY_THEME.bgDesk,
   },
   pillBtn: {
     width: 38,
@@ -953,6 +1164,12 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     alignItems: 'center',
     paddingHorizontal: 12,
+  },
+  keyboardToolbarOverlay: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    zIndex: 60,
   },
   bottomDock: {
     flexDirection: 'row',

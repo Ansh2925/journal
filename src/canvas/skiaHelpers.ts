@@ -5,6 +5,7 @@ import {
   SkParagraph,
   SkPath,
   TextAlign,
+  TextDecoration,
 } from '@shopify/react-native-skia';
 import { Platform } from 'react-native';
 import { hitTestAllObjects } from '@/document/layers';
@@ -121,6 +122,11 @@ export function buildSkiaParagraph(params: {
   color: string;
   align: 'left' | 'center' | 'right';
   width: number;
+  bold?: boolean;
+  italic?: boolean;
+  underline?: boolean;
+  strikethrough?: boolean;
+  lineHeightMultiplier?: number;
 }): SkParagraph {
   const textAlign =
     params.align === 'center'
@@ -129,12 +135,19 @@ export function buildSkiaParagraph(params: {
         ? TextAlign.Right
         : TextAlign.Left;
 
-  const weight =
-    params.fontId === 'serif' || params.fontId === 'script'
+  const weight = params.bold
+    ? FontWeight.Bold
+    : params.fontId === 'serif' || params.fontId === 'script'
       ? FontWeight.SemiBold
       : FontWeight.Normal;
   const slant =
-    params.fontId === 'script' ? FontSlant.Italic : FontSlant.Upright;
+    params.italic || params.fontId === 'script'
+      ? FontSlant.Italic
+      : FontSlant.Upright;
+
+  let decoration = TextDecoration.NoDecoration;
+  if (params.underline) decoration |= TextDecoration.Underline;
+  if (params.strikethrough) decoration |= TextDecoration.LineThrough;
 
   const builder = Skia.ParagraphBuilder.Make({
     textAlign,
@@ -142,7 +155,9 @@ export function buildSkiaParagraph(params: {
       color: Skia.Color(params.color),
       fontFamilies: resolveFontFamilies(params.fontId),
       fontSize: Math.max(8, params.fontSize),
-      heightMultiplier: 1.28,
+      heightMultiplier: params.lineHeightMultiplier ?? 1.28,
+      decoration,
+      decorationColor: Skia.Color(params.color),
       fontStyle: {
         weight,
         slant,

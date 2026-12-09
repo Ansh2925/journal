@@ -14,6 +14,11 @@ import {
 import React, { useMemo } from 'react';
 import { DerivedValue } from 'react-native-reanimated';
 import { getStickerById } from '@/document/stickers';
+import {
+  fitTextToBox,
+  TEXT_BOX_PAD_X,
+  TEXT_BOX_PAD_Y,
+} from '@/document/textLayout';
 import { PageObject } from '@/document/types';
 import {
   buildEmojiParagraph,
@@ -26,29 +31,61 @@ interface SkiaObjectNodeProps {
   scale: number;
   skImage?: SkImage;
   liveTransform?: DerivedValue<Transforms3d>;
+  isEditingText?: boolean;
 }
 
 function renderTextContent(
   object: Extract<PageObject, { objectType: 'text' }>,
   w: number,
   h: number,
-  scale: number
+  scale: number,
+  isEditingText: boolean
 ) {
-  const padX = 12 * scale;
-  const padY = 8 * scale;
-  const paragraph = buildSkiaParagraph({
-    text: object.content.text,
-    fontId: object.content.fontId,
-    fontSize: object.content.fontSize * scale,
-    color: object.content.color,
-    align: object.content.align,
-    width: Math.max(20, w - padX * 2),
-  });
-  const textHeight = paragraph.getHeight();
-  const yOffset = Math.max(-h / 2 + padY, -textHeight / 2);
+  const padX = TEXT_BOX_PAD_X * scale;
+  const padY = TEXT_BOX_PAD_Y * scale;
+
+  const fit = fitTextToBox(
+    object.content,
+    object.dimensions.width,
+    object.dimensions.height,
+    (text, fontSize, maxWidth, lineHeightMultiplier) => {
+      const measured = buildSkiaParagraph({
+        text,
+        fontId: object.content.fontId,
+        fontSize,
+        color: object.content.color,
+        align: object.content.align,
+        width: maxWidth,
+        bold: object.content.bold,
+        italic: object.content.italic,
+        underline: object.content.underline,
+        strikethrough: object.content.strikethrough,
+        lineHeightMultiplier,
+      });
+      return measured.getHeight();
+    }
+  );
+
+  const paragraph = isEditingText
+    ? null
+    : buildSkiaParagraph({
+        text: fit.displayText,
+        fontId: object.content.fontId,
+        fontSize: fit.effectiveFontSize * scale,
+        color: object.content.color,
+        align: object.content.align,
+        width: Math.max(20, w - padX * 2),
+        bold: object.content.bold,
+        italic: object.content.italic,
+        underline: object.content.underline,
+        strikethrough: object.content.strikethrough,
+        lineHeightMultiplier: fit.lineHeightMultiplier,
+      });
+
+  const clipRect = Skia.XYWHRect(-w / 2, -h / 2, w, h);
 
   return (
-    <Group>
+    <Group clip={clipRect}>
       {object.content.highlightColor ? (
         <RoundedRect
           x={-w / 2}
@@ -59,12 +96,14 @@ function renderTextContent(
           color={object.content.highlightColor}
         />
       ) : null}
-      <Paragraph
-        paragraph={paragraph}
-        x={-w / 2 + padX}
-        y={yOffset}
-        width={Math.max(20, w - padX * 2)}
-      />
+      {paragraph ? (
+        <Paragraph
+          paragraph={paragraph}
+          x={-w / 2 + padX}
+          y={-h / 2 + padY}
+          width={Math.max(20, w - padX * 2)}
+        />
+      ) : null}
     </Group>
   );
 }
@@ -496,6 +535,7 @@ export const SkiaObjectNode = React.memo(function SkiaObjectNode({
   scale,
   skImage,
   liveTransform,
+  isEditingText = false,
 }: SkiaObjectNodeProps) {
   const w = Math.max(16, object.dimensions.width * scale);
   const h = Math.max(16, object.dimensions.height * scale);
@@ -512,7 +552,7 @@ export const SkiaObjectNode = React.memo(function SkiaObjectNode({
   const renderedInner = useMemo(() => {
     switch (object.objectType) {
       case 'text':
-        return renderTextContent(object, w, h, scale);
+        return renderTextContent(object, w, h, scale, isEditingText);
       case 'sticky_note':
         return renderStickyNoteContent(object, w, h, scale);
       case 'sticker':
@@ -524,7 +564,7 @@ export const SkiaObjectNode = React.memo(function SkiaObjectNode({
       case 'decorative':
         return renderDecorativeContent(object, w, h, scale);
     }
-  }, [object, w, h, scale, skImage]);
+  }, [object, w, h, scale, skImage, isEditingText]);
 
   return (
     <Group

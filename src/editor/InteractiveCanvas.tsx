@@ -1,5 +1,5 @@
 import { SkImage, Transforms3d } from '@shopify/react-native-skia';
-import React, { useCallback, useEffect, useMemo } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import {
@@ -7,7 +7,7 @@ import {
   useDerivedValue,
   useSharedValue,
 } from 'react-native-reanimated';
-import { SkiaPageCanvas } from '@/canvas/SkiaPageCanvas';
+import { LiveTextBoxOverride, SkiaPageCanvas } from '@/canvas/SkiaPageCanvas';
 import { hitTestPageObjects } from '@/canvas/skiaHelpers';
 import { OBJECT_SIZE_LIMITS } from '@/document/constants';
 import {
@@ -18,6 +18,7 @@ import {
   PageObjectType,
   Position,
 } from '@/document/types';
+import { InlineTextEditor } from './InlineTextEditor';
 import { SelectionOverlay } from './SelectionOverlay';
 
 interface HitBox {
@@ -38,16 +39,22 @@ interface InteractiveCanvasProps {
   height: number;
   imagesByAssetId: Record<string, SkImage>;
   selectedObjectId: string | null;
+  editingTextObjectId: string | null;
   isDrawingMode: boolean;
   drawColor: string;
   drawStrokeWidth: number;
   gesturesEnabled: boolean;
   onSelectObject: (objectId: string | null) => void;
   onDoubleTapObject: (object: PageObject) => void;
+  onStartEditingText: (object: PageObject) => void;
+  onChangeInlineText: (objectId: string, text: string) => void;
+  onFinishEditingText: () => void;
   onCommitTransform: (
     objectId: string,
     transform: { position: Position; dimensions: Dimensions; rotation: number }
   ) => void;
+  onDeleteObject: (objectId: string) => void;
+  onToggleLockObject: (objectId: string) => void;
   onCompleteStroke: (points: DrawingPoint[]) => void;
 }
 
@@ -59,13 +66,19 @@ export function InteractiveCanvas({
   height,
   imagesByAssetId,
   selectedObjectId,
+  editingTextObjectId,
   isDrawingMode,
   drawColor,
   drawStrokeWidth,
   gesturesEnabled,
   onSelectObject,
   onDoubleTapObject,
+  onStartEditingText,
+  onChangeInlineText,
+  onFinishEditingText,
   onCommitTransform,
+  onDeleteObject,
+  onToggleLockObject,
   onCompleteStroke,
 }: InteractiveCanvasProps) {
   const scale = Math.min(
@@ -78,6 +91,17 @@ export function InteractiveCanvas({
     [page.objects, selectedObjectId]
   );
 
+  const editingTextObject = useMemo(() => {
+    if (!editingTextObjectId) return null;
+    const found = page.objects.find(
+      (o) => o.id === editingTextObjectId && o.objectType === 'text'
+    );
+    return found && found.objectType === 'text' ? found : null;
+  }, [editingTextObjectId, page.objects]);
+
+  const [liveTextBoxOverride, setLiveTextBoxOverride] =
+    useState<LiveTextBoxOverride | null>(null);
+
   // Live UI-thread transform shared values for the active element
   const liveX = useSharedValue(selectedObject?.position.x ?? 0);
   const liveY = useSharedValue(selectedObject?.position.y ?? 0);
@@ -86,6 +110,9 @@ export function InteractiveCanvas({
   const liveRotation = useSharedValue(selectedObject?.rotation ?? 0);
   const baseW = useSharedValue(selectedObject?.dimensions.width ?? 100);
   const baseH = useSharedValue(selectedObject?.dimensions.height ?? 100);
+  const isTextSelectedSV = useSharedValue(
+    selectedObject?.objectType === 'text'
+  );
 
   // UI-thread hit-test cache & interaction state
   const hitBoxes = useSharedValue<HitBox[]>([]);
@@ -108,7 +135,8 @@ export function InteractiveCanvas({
 
   useEffect(() => {
     selectedIdSV.set(selectedObjectId);
-  }, [selectedIdSV, selectedObjectId]);
+    isTextSelectedSV.set(selectedObject?.objectType === 'text');
+  }, [isTextSelectedSV, selectedIdSV, selectedObject?.objectType, selectedObjectId]);
 
   useEffect(() => {
     const sortedDesc = [...page.objects]
@@ -156,8 +184,13 @@ export function InteractiveCanvas({
   ]);
 
   const activeLiveTransform = useDerivedValue<Transforms3d>(() => {
-    const sx = liveW.get() / Math.max(1, baseW.get());
-    const sy = liveH.get() / Math.max(1, baseH.get());
+    // Text boxes re-wrap and re-fit glyphs directly instead of stretching via scaleX/scaleY
+    const sx = isTextSelectedSV.get()
+      ? 1
+      : liveW.get() / Math.max(1, baseW.get());
+    const sy = isTextSelectedSV.get()
+      ? 1
+      : liveH.get() / Math.max(1, baseH.get());
     return [
       { translateX: liveX.get() * scale },
       { translateY: liveY.get() * scale },
@@ -167,11 +200,39 @@ export function InteractiveCanvas({
     ];
   }, [scale]);
 
+  const handleLiveTextResize = useCallback(
+    (x: number, y: number, w: number, h: number, rotation: number) => {
+      if (!selectedObjectId) return;
+      setLiveTextBoxOverride({
+        id: selectedObjectId,
+        x,
+        y,
+        width: w,
+        height: h,
+        rotation,
+      });
+    },
+    [selectedObjectId]
+  );
+
   const handleTapAt = useCallback(
     (screenX: number, screenY: number) => {
       const logicalX = screenX / scale;
       const logicalY = screenY / scale;
       const hit = hitTestPageObjects(page.objects, logicalX, logicalY, 20);
+
+      if (editingTextObjectId) {
+        if (!hit || hit.id !== editingTextObjectId) {
+          onFinishEditingText();
+          if (hit) {
+            onSelectObject(hit.id);
+          } else {
+            onSelectObject(null);
+          }
+        }
+        return;
+      }
+
       if (!hit) {
         lastTapId.set(null);
         onSelectObject(null);
@@ -179,6 +240,7 @@ export function InteractiveCanvas({
       }
 
       const now = Date.now();
+      const wasAlreadySelected = selectedObjectId === hit.id;
       const isDoubleTap =
         lastTapId.get() === hit.id && now - lastTapTime.get() < 350;
 
@@ -186,16 +248,36 @@ export function InteractiveCanvas({
       lastTapTime.set(now);
       onSelectObject(hit.id);
 
+      if (hit.objectType === 'text' && !hit.locked) {
+        if (wasAlreadySelected || isDoubleTap) {
+          lastTapId.set(null);
+          onStartEditingText(hit);
+        }
+        return;
+      }
+
       if (isDoubleTap) {
         lastTapId.set(null);
         onDoubleTapObject(hit);
       }
     },
-    [lastTapId, lastTapTime, onDoubleTapObject, onSelectObject, page.objects, scale]
+    [
+      editingTextObjectId,
+      lastTapId,
+      lastTapTime,
+      onDoubleTapObject,
+      onFinishEditingText,
+      onSelectObject,
+      onStartEditingText,
+      page.objects,
+      scale,
+      selectedObjectId,
+    ]
   );
 
   const commitActiveTransform = useCallback(
     (x: number, y: number, w: number, h: number, rotation: number) => {
+      setLiveTextBoxOverride(null);
       if (!selectedObjectId) return;
       onCommitTransform(selectedObjectId, {
         position: { x, y },
@@ -208,6 +290,7 @@ export function InteractiveCanvas({
 
   const commitDraggedObjectTransform = useCallback(
     (id: string, x: number, y: number, w: number, h: number, rotation: number) => {
+      setLiveTextBoxOverride(null);
       onCommitTransform(id, {
         position: { x, y },
         dimensions: { width: w, height: h },
@@ -216,6 +299,8 @@ export function InteractiveCanvas({
     },
     [onCommitTransform]
   );
+
+  const isEditing = Boolean(editingTextObjectId);
 
   const singleTap = Gesture.Tap()
     .enabled(gesturesEnabled && !isDrawingMode)
@@ -226,9 +311,9 @@ export function InteractiveCanvas({
       }
     });
 
-  // One-finger drag: preserves initial finger-to-element offset & prefers current selection
+  // One-finger drag: disabled while inline text input is open so cursor & text selection work natively
   const dragObjectGesture = Gesture.Pan()
-    .enabled(gesturesEnabled && !isDrawingMode)
+    .enabled(gesturesEnabled && !isDrawingMode && !isEditing)
     .minPointers(1)
     .maxPointers(1)
     .minDistance(4)
@@ -239,7 +324,6 @@ export function InteractiveCanvas({
       const currentSelectedId = selectedIdSV.get();
       let target: HitBox | null = null;
 
-      // Prefer dragging the already-selected element if touch starts inside its bounds
       if (currentSelectedId) {
         for (let i = 0; i < boxes.length; i++) {
           const b = boxes[i];
@@ -257,7 +341,6 @@ export function InteractiveCanvas({
         }
       }
 
-      // Otherwise hit-test topmost overlapping element at touch position
       if (!target) {
         for (let i = 0; i < boxes.length; i++) {
           const b = boxes[i];
@@ -289,6 +372,7 @@ export function InteractiveCanvas({
 
       isInteracting.set(true);
       draggingId.set(target.id);
+      isTextSelectedSV.set(target.objectType === 'text');
       startX.set(target.x);
       startY.set(target.y);
       liveX.set(target.x);
@@ -344,6 +428,7 @@ export function InteractiveCanvas({
     .enabled(
       gesturesEnabled &&
         !isDrawingMode &&
+        !isEditing &&
         Boolean(selectedObjectId) &&
         !selectedObject?.locked
     )
@@ -368,8 +453,19 @@ export function InteractiveCanvas({
         activeMinScale.get(),
         Math.min(activeMaxScale.get(), e.scale)
       );
-      liveW.set(startW.get() * clampedScale);
-      liveH.set(startH.get() * clampedScale);
+      const nw = startW.get() * clampedScale;
+      const nh = startH.get() * clampedScale;
+      liveW.set(nw);
+      liveH.set(nh);
+      if (isTextSelectedSV.get()) {
+        runOnJS(handleLiveTextResize)(
+          liveX.get(),
+          liveY.get(),
+          nw,
+          nh,
+          liveRotation.get()
+        );
+      }
     })
     .onEnd(() => {
       runOnJS(commitActiveTransform)(
@@ -389,6 +485,7 @@ export function InteractiveCanvas({
     .enabled(
       gesturesEnabled &&
         !isDrawingMode &&
+        !isEditing &&
         Boolean(selectedObjectId) &&
         !selectedObject?.locked
     )
@@ -463,6 +560,8 @@ export function InteractiveCanvas({
             height={height}
             imagesByAssetId={imagesByAssetId}
             selectedObjectId={isDrawingMode ? null : selectedObjectId}
+            editingTextObjectId={editingTextObjectId}
+            liveTextBoxOverride={liveTextBoxOverride}
             activeLiveTransform={selectedObject ? activeLiveTransform : undefined}
             liveStrokeSvgPath={isDrawingMode ? liveStrokeSvgPath : undefined}
             liveStrokeColor={drawColor}
@@ -474,6 +573,7 @@ export function InteractiveCanvas({
       <SelectionOverlay
         visible={!isDrawingMode && Boolean(selectedObject)}
         locked={Boolean(selectedObject?.locked)}
+        isEditingText={isEditing}
         scale={scale}
         objectType={selectedObject?.objectType ?? null}
         liveX={liveX}
@@ -482,8 +582,26 @@ export function InteractiveCanvas({
         liveH={liveH}
         liveRotation={liveRotation}
         isInteracting={isInteracting}
+        onLiveTextResize={handleLiveTextResize}
         onCommitTransform={commitActiveTransform}
+        onDelete={() => {
+          if (selectedObjectId) onDeleteObject(selectedObjectId);
+        }}
+        onToggleLock={() => {
+          if (selectedObjectId) onToggleLockObject(selectedObjectId);
+        }}
       />
+
+      {editingTextObject ? (
+        <InlineTextEditor
+          object={editingTextObject}
+          scale={scale}
+          onChangeText={(nextText) =>
+            onChangeInlineText(editingTextObject.id, nextText)
+          }
+          onBlur={onFinishEditingText}
+        />
+      ) : null}
     </View>
   );
 }

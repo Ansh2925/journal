@@ -6,20 +6,18 @@ import { DIARY_THEME } from '@/theme/diaryTheme';
 
 interface ContextualObjectBarProps {
   object: PageObject;
-  overlappingCount: number;
-  onEdit: (object: PageObject) => void;
+  overlappingCount?: number;
+  onEdit?: (object: PageObject) => void;
   onDuplicate: () => void;
   onBringForward: () => void;
   onSendBackward: () => void;
   onBringToFront: () => void;
   onSendToBack: () => void;
-  onToggleLock: () => void;
-  onCycleOverlap: () => void;
+  onToggleLock?: () => void;
+  onCycleOverlap?: () => void;
   onOpenLayers: () => void;
-  onDelete: () => void;
   onNudge: (dx: number, dy: number) => void;
   onCyclePhotoFrame: (nextFrame: PhotoFrameStyle) => void;
-  onToggleStickerFlip: () => void;
 }
 
 const PHOTO_FRAME_CYCLE: PhotoFrameStyle[] = ['polaroid', 'taped', 'rounded', 'clean'];
@@ -27,19 +25,14 @@ const PHOTO_FRAME_CYCLE: PhotoFrameStyle[] = ['polaroid', 'taped', 'rounded', 'c
 export function ContextualObjectBar({
   object,
   overlappingCount,
-  onEdit,
   onDuplicate,
   onBringForward,
   onSendBackward,
   onBringToFront,
   onSendToBack,
-  onToggleLock,
-  onCycleOverlap,
   onOpenLayers,
-  onDelete,
   onNudge,
   onCyclePhotoFrame,
-  onToggleStickerFlip,
 }: ContextualObjectBarProps) {
   const isLocked = Boolean(object.locked);
   const canEditText =
@@ -62,7 +55,7 @@ export function ContextualObjectBar({
         showsHorizontalScrollIndicator={false}
         contentContainerStyle={styles.scrollContent}
       >
-        <Pressable
+        {/* <Pressable
           onPress={onToggleLock}
           style={[styles.pillAction, isLocked && styles.lockedPill]}
         >
@@ -72,38 +65,31 @@ export function ContextualObjectBar({
             color={isLocked ? '#8B651F' : DIARY_THEME.inkPrimary}
           />
           <Text style={styles.pillText}>{isLocked ? 'Unlock' : 'Lock'}</Text>
-        </Pressable>
+        </Pressable> */}
 
-        {overlappingCount > 1 ? (
+        {/* {overlappingCount > 1 ? (
           <Pressable onPress={onCycleOverlap} style={styles.pillAction}>
             <Ionicons name="swap-vertical" size={14} color={DIARY_THEME.accentTerracotta} />
             <Text style={styles.pillText}>Cycle ({overlappingCount})</Text>
           </Pressable>
-        ) : null}
+        ) : null} */}
 
         <Pressable onPress={onOpenLayers} style={styles.pillAction}>
           <Ionicons name="layers-outline" size={14} color={DIARY_THEME.inkPrimary} />
           <Text style={styles.pillText}>Layers</Text>
         </Pressable>
 
-        {canEditText ? (
+        {/* {canEditText ? (
           <Pressable onPress={() => onEdit(object)} style={styles.pillAction}>
             <Ionicons name="pencil" size={14} color={DIARY_THEME.accentTerracotta} />
             <Text style={styles.pillText}>Edit</Text>
           </Pressable>
-        ) : null}
+        ) : null} */}
 
         {!isLocked && object.objectType === 'photo' ? (
           <Pressable onPress={handleNextFrame} style={styles.pillAction}>
             <Ionicons name="albums-outline" size={14} color={DIARY_THEME.inkPrimary} />
             <Text style={styles.pillText}>Frame: {object.content.frameStyle}</Text>
-          </Pressable>
-        ) : null}
-
-        {!isLocked && object.objectType === 'sticker' ? (
-          <Pressable onPress={onToggleStickerFlip} style={styles.pillAction}>
-            <Ionicons name="swap-horizontal" size={14} color={DIARY_THEME.inkPrimary} />
-            <Text style={styles.pillText}>Flip</Text>
           </Pressable>
         ) : null}
 
@@ -141,12 +127,6 @@ export function ContextualObjectBar({
             </Pressable>
             <Pressable onPress={() => onNudge(24, 0)} style={styles.iconBtn}>
               <Ionicons name="arrow-forward" size={15} color={DIARY_THEME.inkPrimary} />
-            </Pressable>
-
-            <View style={styles.divider} />
-
-            <Pressable onPress={onDelete} style={styles.iconBtn}>
-              <Ionicons name="trash-outline" size={16} color={DIARY_THEME.accentDanger} />
             </Pressable>
           </>
         ) : null}

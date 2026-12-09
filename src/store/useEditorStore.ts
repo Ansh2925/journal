@@ -60,6 +60,11 @@ interface EditorState {
   updateBackground: (background: PaperBackground) => void;
   addObject: (object: PageObject) => void;
   updateObject: (objectId: string, updater: (obj: PageObject) => PageObject) => void;
+  commitHistoryCheckpoint: () => void;
+  updateObjectSilent: (
+    objectId: string,
+    updater: (obj: PageObject) => PageObject
+  ) => void;
   updateObjectTransform: (
     objectId: string,
     transform: { position: Position; dimensions: Dimensions; rotation: number }
@@ -194,6 +199,37 @@ export const useEditorStore = create<EditorState>((set, get) => {
         ...current,
         objects: current.objects.map((obj) => (obj.id === objectId ? updater(obj) : obj)),
       });
+    },
+
+    commitHistoryCheckpoint: () => {
+      const current = get().activePage;
+      if (!current) return;
+      set({
+        past: [...get().past, current].slice(-MAX_HISTORY),
+        future: [],
+      });
+    },
+
+    updateObjectSilent: (objectId, updater) => {
+      const current = get().activePage;
+      if (!current) return;
+      const updatedPage: JournalPage = {
+        ...current,
+        objects: current.objects.map((obj) => (obj.id === objectId ? updater(obj) : obj)),
+        updatedAt: Date.now(),
+      };
+      set({
+        activePage: updatedPage,
+        isDirty: true,
+        saveStatus: 'idle',
+      });
+      clearDraftTimer();
+      draftTimer = setTimeout(() => {
+        const latest = get().activePage;
+        if (latest && get().isDirty) {
+          void savePageDraft(latest);
+        }
+      }, 800);
     },
 
     updateObjectTransform: (objectId, transform) => {
