@@ -13,7 +13,6 @@ import {
 } from '@shopify/react-native-skia';
 import React, { useMemo } from 'react';
 import { DerivedValue } from 'react-native-reanimated';
-import { getStickerById } from '@/document/stickers';
 import {
   fitTextToBox,
   TEXT_BOX_PAD_X,
@@ -21,7 +20,6 @@ import {
 } from '@/document/textLayout';
 import { PageObject } from '@/document/types';
 import {
-  buildEmojiParagraph,
   buildSkiaParagraph,
   buildSmoothStrokePath,
 } from './skiaHelpers';
@@ -179,46 +177,31 @@ function renderStickerContent(
   object: Extract<PageObject, { objectType: 'sticker' }>,
   w: number,
   h: number,
-  scale: number
+  scale: number,
+  skImage?: SkImage
 ) {
-  const sticker = getStickerById(object.content.stickerId);
-  const emoji = sticker?.emoji ?? '✨';
-  const badgeColor = sticker?.badgeColor ?? '#FFF9EE';
-  const cornerRadius = Math.min(w, h) * 0.28;
-  const emojiSize = Math.min(w, h) * 0.56;
-  const paragraph = buildEmojiParagraph(emoji, emojiSize, w);
-  const pHeight = paragraph.getHeight();
-
-  return (
-    <Group transform={object.content.flipX ? [{ scaleX: -1 }] : undefined}>
+  if (!skImage) {
+    return (
       <RoundedRect
         x={-w / 2}
         y={-h / 2}
         width={w}
         height={h}
-        r={cornerRadius}
-        color="#FFFFFF"
-      >
-        <Shadow
-          dx={0}
-          dy={5 * scale}
-          blur={10 * scale}
-          color="rgba(58, 40, 26, 0.16)"
-        />
-      </RoundedRect>
-      <RoundedRect
-        x={-w / 2 + 5 * scale}
-        y={-h / 2 + 5 * scale}
-        width={Math.max(8, w - 10 * scale)}
-        height={Math.max(8, h - 10 * scale)}
-        r={Math.max(4, cornerRadius - 4 * scale)}
-        color={badgeColor}
+        r={18 * scale}
+        color="rgba(225, 213, 193, 0.3)"
       />
-      <Paragraph
-        paragraph={paragraph}
+    );
+  }
+
+  return (
+    <Group transform={object.content.flipX ? [{ scaleX: -1 }] : undefined}>
+      <SkiaImageView
+        image={skImage}
         x={-w / 2}
-        y={-pHeight / 2}
+        y={-h / 2}
         width={w}
+        height={h}
+        fit="contain"
       />
     </Group>
   );
@@ -556,7 +539,7 @@ export const SkiaObjectNode = React.memo(function SkiaObjectNode({
       case 'sticky_note':
         return renderStickyNoteContent(object, w, h, scale);
       case 'sticker':
-        return renderStickerContent(object, w, h, scale);
+        return renderStickerContent(object, w, h, scale, skImage);
       case 'photo':
         return renderPhotoContent(object, w, h, scale, skImage);
       case 'drawing':

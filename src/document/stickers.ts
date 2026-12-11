@@ -1,196 +1,370 @@
-import { StickerCategory, StickerDefinition } from './types';
+import { StickerCategory, StickerCollection, StickerDefinition } from './types';
 
-export const STICKER_CATEGORIES: { id: StickerCategory; label: string }[] = [
-  { id: 'botanical', label: 'Botanical' },
-  { id: 'cozy', label: 'Cozy & Cafe' },
-  { id: 'washi_tape', label: 'Washi Tape' },
-  { id: 'moods', label: 'Moods' },
-  { id: 'seasonal', label: 'Seasonal' },
+export const STICKER_CATEGORIES: { id: StickerCategory | 'all'; label: string }[] = [
+  { id: 'all', label: 'All' },
+  { id: 'flowers', label: 'Flowers' },
+  { id: 'plants', label: 'Plants' },
+  { id: 'cute', label: 'Cute' },
+  { id: 'weather_seasons', label: 'Weather & Seasons' },
+  { id: 'work', label: 'Work' },
+  { id: 'entertainment', label: 'Entertainment' },
+  { id: 'study', label: 'Study' },
+  { id: 'agenda', label: 'Agenda' },
+  { id: 'festival', label: 'Festival' },
+  { id: 'love', label: 'Love' },
+  { id: 'party', label: 'Party' },
+  { id: 'fashion', label: 'Fashion' },
+  { id: 'activities', label: 'Activities' },
 ];
 
-export const STICKER_CATALOG: StickerDefinition[] = [
+interface CollectionSeed {
+  id: string;
+  name: string;
+  category: StickerCategory;
+  cardColor: string;
+  items: { id: string; name: string }[];
+}
+
+const COLLECTION_SEEDS: CollectionSeed[] = [
   {
-    id: 'sunflower-bloom',
-    name: 'Sunflower',
-    category: 'botanical',
-    emoji: '🌻',
-    tint: '#F5C451',
-    badgeColor: '#FFF5D6',
-    defaultWidth: 180,
-    defaultHeight: 180,
+    id: 'tulip',
+    name: 'Tulip',
+    category: 'flowers',
+    cardColor: '#F7DFE7',
+    items: [
+      { id: 'tulip-pink', name: 'Pink Tulip' },
+      { id: 'tulip-coral', name: 'Coral Tulip' },
+      { id: 'tulip-yellow', name: 'Butter Tulip' },
+      { id: 'tulip-lilac', name: 'Lilac Tulip' },
+    ],
   },
   {
-    id: 'pressed-herb',
-    name: 'Pressed Herb',
-    category: 'botanical',
-    emoji: '🌿',
-    tint: '#7EA172',
-    badgeColor: '#EAF3E6',
-    defaultWidth: 165,
-    defaultHeight: 190,
+    id: 'roses',
+    name: 'Roses',
+    category: 'flowers',
+    cardColor: '#EBE8D8',
+    items: [
+      { id: 'rose-blush', name: 'Blush Rose' },
+      { id: 'rose-crimson', name: 'Velvet Rose' },
+      { id: 'rose-peach', name: 'Peach Rose' },
+      { id: 'rose-bud', name: 'Rose Bud' },
+    ],
   },
   {
-    id: 'cherry-blossom',
-    name: 'Blossom',
-    category: 'botanical',
-    emoji: '🌸',
-    tint: '#EEA4B5',
-    badgeColor: '#FDECEF',
-    defaultWidth: 160,
-    defaultHeight: 160,
+    id: 'sun-plant',
+    name: 'Sun Plant',
+    category: 'flowers',
+    cardColor: '#F7DFE7',
+    items: [
+      { id: 'sunflower-happy', name: 'Sunny Bloom' },
+      { id: 'sunflower-bloom', name: 'Sunflower' },
+      { id: 'sunflower-sprout', name: 'Mini Sun' },
+      { id: 'daisy-sunny', name: 'Meadow Daisy' },
+    ],
   },
   {
-    id: 'autumn-leaf',
-    name: 'Maple Leaf',
-    category: 'botanical',
-    emoji: '🍂',
-    tint: '#D47F4C',
-    badgeColor: '#FBECE2',
-    defaultWidth: 160,
-    defaultHeight: 160,
+    id: 'cactus',
+    name: 'Cactus',
+    category: 'plants',
+    cardColor: '#EBE8D8',
+    items: [
+      { id: 'cactus-pot', name: 'Potted Cactus' },
+      { id: 'cactus-tall', name: 'Saguaro' },
+      { id: 'cactus-mint', name: 'Mint Pot' },
+      { id: 'succulent-bowl', name: 'Succulent' },
+    ],
   },
   {
-    id: 'iced-latte',
-    name: 'Iced Coffee',
-    category: 'cozy',
-    emoji: '🧋',
-    tint: '#A6744E',
-    badgeColor: '#F5EBE1',
-    defaultWidth: 160,
-    defaultHeight: 200,
+    id: 'garden-plant',
+    name: 'Garden Plant',
+    category: 'plants',
+    cardColor: '#F7DFE7',
+    items: [
+      { id: 'pressed-herb', name: 'Pressed Herb' },
+      { id: 'monstera-pot', name: 'Monstera' },
+      { id: 'autumn-leaf', name: 'Autumn Leaf' },
+      { id: 'watering-can', name: 'Watering Can' },
+    ],
   },
   {
-    id: 'warm-tea-mug',
-    name: 'Warm Mug',
-    category: 'cozy',
-    emoji: '☕',
-    tint: '#C98A5B',
-    badgeColor: '#F8EFE6',
-    defaultWidth: 170,
-    defaultHeight: 170,
+    id: 'coffee',
+    name: 'Coffee',
+    category: 'cute',
+    cardColor: '#F7DFE7',
+    items: [
+      { id: 'iced-latte', name: 'Iced Latte' },
+      { id: 'warm-tea-mug', name: 'Warm Mug' },
+      { id: 'croissant-cute', name: 'Croissant' },
+      { id: 'matcha-cup', name: 'Matcha Latte' },
+    ],
   },
   {
-    id: 'strawberry-cake',
-    name: 'Shortcake',
-    category: 'cozy',
-    emoji: '🍰',
-    tint: '#E88B98',
-    badgeColor: '#FCECEE',
-    defaultWidth: 175,
-    defaultHeight: 165,
+    id: 'cat',
+    name: 'Cat',
+    category: 'cute',
+    cardColor: '#EBE8D8',
+    items: [
+      { id: 'tabby-cat', name: 'Sleepy Cat' },
+      { id: 'cat-calico', name: 'Cream Kitty' },
+      { id: 'cat-grey', name: 'Misty Cat' },
+      { id: 'cat-pink', name: 'Blush Kitty' },
+    ],
   },
   {
-    id: 'amber-candle',
-    name: 'Candlelight',
-    category: 'cozy',
-    emoji: '🕯️',
-    tint: '#DF9B4A',
-    badgeColor: '#FDF2E0',
-    defaultWidth: 150,
-    defaultHeight: 190,
+    id: 'bear',
+    name: 'Bear',
+    category: 'cute',
+    cardColor: '#F7DFE7',
+    items: [
+      { id: 'bear-heart', name: 'Love Bear' },
+      { id: 'bear-honey', name: 'Honey Bear' },
+      { id: 'bear-polar', name: 'Polar Cub' },
+      { id: 'bear-cocoa', name: 'Cocoa Bear' },
+    ],
   },
   {
-    id: 'tabby-cat',
-    name: 'Sleepy Cat',
-    category: 'cozy',
-    emoji: '🐱',
-    tint: '#D59C68',
-    badgeColor: '#FAF0E2',
-    defaultWidth: 180,
-    defaultHeight: 180,
+    id: 'cherry',
+    name: 'Cherry',
+    category: 'cute',
+    cardColor: '#EBE8D8',
+    items: [
+      { id: 'cherry-smile', name: 'Twin Cherries' },
+      { id: 'cherry-blush', name: 'Shy Cherries' },
+      { id: 'strawberry-cute', name: 'Berry Smile' },
+      { id: 'peach-happy', name: 'Peachy' },
+    ],
   },
   {
-    id: 'washi-rose-grid',
-    name: 'Blush Tape',
-    category: 'washi_tape',
-    emoji: '🩹',
-    tint: '#E7B0B9',
-    badgeColor: '#FAECEE',
-    defaultWidth: 240,
-    defaultHeight: 68,
+    id: 'rainbow',
+    name: 'Rainbow',
+    category: 'weather_seasons',
+    cardColor: '#F7DFE7',
+    items: [
+      { id: 'rainbow-cloud', name: 'Cloud Rainbow' },
+      { id: 'rainbow-sun', name: 'Sunny Arc' },
+      { id: 'rainbow-star', name: 'Starry Arc' },
+      { id: 'crescent-moon', name: 'Crescent Moon' },
+    ],
   },
   {
-    id: 'washi-kraft-strip',
-    name: 'Kraft Tape',
-    category: 'washi_tape',
-    emoji: '🏷️',
-    tint: '#C9A882',
-    badgeColor: '#F4ECE1',
-    defaultWidth: 240,
-    defaultHeight: 68,
+    id: 'snow',
+    name: 'Snow',
+    category: 'weather_seasons',
+    cardColor: '#EBE8D8',
+    items: [
+      { id: 'snow-cloud', name: 'Snow Cloud' },
+      { id: 'snowman-scarf', name: 'Cozy Snowman' },
+      { id: 'snowflake-cute', name: 'Snowflake' },
+      { id: 'holiday-pine', name: 'Winter Pine' },
+    ],
   },
   {
-    id: 'washi-sage-dot',
-    name: 'Sage Tape',
-    category: 'washi_tape',
-    emoji: '🎀',
-    tint: '#A8C2A5',
-    badgeColor: '#ECF4EC',
-    defaultWidth: 240,
-    defaultHeight: 68,
+    id: 'rain',
+    name: 'Rain',
+    category: 'weather_seasons',
+    cardColor: '#F7DFE7',
+    items: [
+      { id: 'rain-cloud', name: 'Rain Cloud' },
+      { id: 'raindrop-happy', name: 'Raindrop' },
+      { id: 'umbrella-pastel', name: 'Umbrella' },
+      { id: 'rain-boots', name: 'Rain Boots' },
+    ],
   },
   {
-    id: 'mood-sunny',
-    name: 'Sunny Mood',
-    category: 'moods',
-    emoji: '😊',
-    tint: '#F3C75F',
-    badgeColor: '#FFF6DB',
-    defaultWidth: 140,
-    defaultHeight: 140,
+    id: 'school',
+    name: 'School',
+    category: 'study',
+    cardColor: '#EBE8D8',
+    items: [
+      { id: 'backpack-mint', name: 'Backpack' },
+      { id: 'book-stack', name: 'Book Stack' },
+      { id: 'pencil-cup', name: 'Pencil Jar' },
+      { id: 'globe-pastel', name: 'Study Globe' },
+    ],
   },
   {
-    id: 'mood-sparkles',
-    name: 'Grateful',
-    category: 'moods',
-    emoji: '✨',
-    tint: '#E4B84A',
-    badgeColor: '#FDF7DC',
-    defaultWidth: 145,
-    defaultHeight: 145,
+    id: 'music',
+    name: 'Music',
+    category: 'entertainment',
+    cardColor: '#F7DFE7',
+    items: [
+      { id: 'headphones-pink', name: 'Headphones' },
+      { id: 'vinyl-record', name: 'Vinyl Record' },
+      { id: 'music-notes', name: 'Melody Notes' },
+      { id: 'cassette-retro', name: 'Retro Tape' },
+    ],
   },
   {
-    id: 'mood-cozy-heart',
-    name: 'Warm Heart',
-    category: 'moods',
-    emoji: '🩷',
-    tint: '#E994A6',
-    badgeColor: '#FDECF0',
-    defaultWidth: 140,
-    defaultHeight: 140,
+    id: 'bookmarks',
+    name: 'Bookmarks',
+    category: 'agenda',
+    cardColor: '#EBE8D8',
+    items: [
+      { id: 'bookmark-ribbon', name: 'Ribbon Mark' },
+      { id: 'calendar-mini', name: 'Day Planner' },
+      { id: 'clock-desk', name: 'Alarm Clock' },
+      { id: 'sticky-tab', name: 'Checklist' },
+    ],
   },
   {
-    id: 'crescent-moon',
-    name: 'Crescent Moon',
-    category: 'seasonal',
-    emoji: '🌙',
-    tint: '#D8BA66',
-    badgeColor: '#F5F0DD',
-    defaultWidth: 165,
-    defaultHeight: 165,
+    id: 'love',
+    name: 'Love',
+    category: 'love',
+    cardColor: '#F7DFE7',
+    items: [
+      { id: 'mood-cozy-heart', name: 'Warm Heart' },
+      { id: 'love-letter', name: 'Love Letter' },
+      { id: 'sparkle-hearts', name: 'Twin Hearts' },
+      { id: 'wax-heart-seal', name: 'Wax Seal' },
+    ],
   },
   {
-    id: 'butterfly-meadow',
-    name: 'Butterfly',
-    category: 'seasonal',
-    emoji: '🦋',
-    tint: '#85A7C9',
-    badgeColor: '#EBF2F8',
-    defaultWidth: 155,
-    defaultHeight: 155,
+    id: 'work-desk',
+    name: 'Work Desk',
+    category: 'work',
+    cardColor: '#EBE8D8',
+    items: [
+      { id: 'laptop-cozy', name: 'Laptop' },
+      { id: 'camera-vintage', name: 'Camera' },
+      { id: 'notepad-pen', name: 'Journal Pad' },
+      { id: 'desk-lamp', name: 'Desk Lamp' },
+    ],
   },
   {
-    id: 'holiday-pine',
-    name: 'Pinecones',
-    category: 'seasonal',
-    emoji: '🌲',
-    tint: '#5D8A66',
-    badgeColor: '#E8F2EA',
-    defaultWidth: 170,
-    defaultHeight: 190,
+    id: 'festival',
+    name: 'Festival',
+    category: 'festival',
+    cardColor: '#F7DFE7',
+    items: [
+      { id: 'mood-sparkles', name: 'Golden Stars' },
+      { id: 'lantern-glow', name: 'Paper Lantern' },
+      { id: 'firework-spark', name: 'Sparkler' },
+      { id: 'star-garland', name: 'Bunting Flag' },
+    ],
+  },
+  {
+    id: 'party',
+    name: 'Party',
+    category: 'party',
+    cardColor: '#EBE8D8',
+    items: [
+      { id: 'strawberry-cake', name: 'Birthday Cake' },
+      { id: 'party-balloons', name: 'Balloons' },
+      { id: 'gift-box', name: 'Gift Box' },
+      { id: 'confetti-popper', name: 'Party Popper' },
+    ],
+  },
+  {
+    id: 'fashion',
+    name: 'Fashion',
+    category: 'fashion',
+    cardColor: '#F7DFE7',
+    items: [
+      { id: 'sunglasses-retro', name: 'Sunglasses' },
+      { id: 'tote-bag', name: 'Canvas Tote' },
+      { id: 'ribbon-bow', name: 'Satin Bow' },
+      { id: 'beret-hat', name: 'Cozy Beret' },
+    ],
+  },
+  {
+    id: 'activities',
+    name: 'Activities',
+    category: 'activities',
+    cardColor: '#EBE8D8',
+    items: [
+      { id: 'bicycle-mint', name: 'City Bike' },
+      { id: 'picnic-basket', name: 'Picnic Basket' },
+      { id: 'paint-palette', name: 'Paint Palette' },
+      { id: 'camping-tent', name: 'Cozy Tent' },
+    ],
   },
 ];
+
+export const STICKER_COLLECTIONS: StickerCollection[] = COLLECTION_SEEDS.map(
+  (col) => ({
+    id: col.id,
+    name: col.name,
+    category: col.category,
+    cardColor: col.cardColor,
+    previewStickerIds: col.items.map((item) => item.id),
+    stickerIds: col.items.map((item) => item.id),
+  })
+);
+
+export const STICKER_CATALOG: StickerDefinition[] = COLLECTION_SEEDS.flatMap(
+  (col) =>
+    col.items.map((item) => ({
+      id: item.id,
+      collectionId: col.id,
+      name: item.name,
+      category: col.category,
+      assetPath: `assets/stickers/${col.id}/${item.id}.png`,
+      sourceWidth: 512,
+      sourceHeight: 512,
+      defaultWidth: 200,
+      defaultHeight: 200,
+    }))
+);
+
+const LEGACY_STICKER_ALIAS: Record<string, string> = {
+  'washi-rose-grid': 'love-letter',
+  'washi-kraft-strip': 'notepad-pen',
+  'washi-sage-dot': 'ribbon-bow',
+  'mood-sunny': 'sunflower-happy',
+  'butterfly-meadow': 'tulip-pink',
+  'cherry-blossom': 'rose-blush',
+  'amber-candle': 'lantern-glow',
+};
+
+export function resolveStickerId(stickerId: string): string {
+  return LEGACY_STICKER_ALIAS[stickerId] ?? stickerId;
+}
 
 export function getStickerById(stickerId: string): StickerDefinition | undefined {
-  return STICKER_CATALOG.find((item) => item.id === stickerId);
+  const resolved = resolveStickerId(stickerId);
+  return STICKER_CATALOG.find((item) => item.id === resolved);
+}
+
+export function getCollectionById(
+  collectionId: string
+): StickerCollection | undefined {
+  return STICKER_COLLECTIONS.find((col) => col.id === collectionId);
+}
+
+export function getStickersByCollection(
+  collectionId: string
+): StickerDefinition[] {
+  return STICKER_CATALOG.filter((item) => item.collectionId === collectionId);
+}
+
+export function filterCollections(
+  category: StickerCategory | 'all',
+  query: string
+): StickerCollection[] {
+  const q = query.trim().toLowerCase();
+  return STICKER_COLLECTIONS.filter((col) => {
+    if (category !== 'all' && col.category !== category) return false;
+    if (!q) return true;
+    if (col.name.toLowerCase().includes(q)) return true;
+    return col.stickerIds.some((id) => {
+      const st = getStickerById(id);
+      return st ? st.name.toLowerCase().includes(q) : false;
+    });
+  });
+}
+
+export function searchStickers(
+  category: StickerCategory | 'all',
+  query: string
+): StickerDefinition[] {
+  const q = query.trim().toLowerCase();
+  return STICKER_CATALOG.filter((st) => {
+    if (category !== 'all' && st.category !== category) return false;
+    if (!q) return true;
+    const col = getCollectionById(st.collectionId);
+    return (
+      st.name.toLowerCase().includes(q) ||
+      (col?.name.toLowerCase().includes(q) ?? false)
+    );
+  });
 }

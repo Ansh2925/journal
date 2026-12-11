@@ -17,11 +17,11 @@ import Animated, {
   useAnimatedStyle,
   useSharedValue,
 } from 'react-native-reanimated';
+import { getStickerImageSource } from '@/stickers/stickerModules';
 import {
   getObjectDisplayLabel,
   getObjectsTopToBottom,
 } from '@/document/layers';
-import { getStickerById } from '@/document/stickers';
 import { LocalAsset, PageObject, PageObjectType } from '@/document/types';
 import { resolveAssetUri } from '@/storage/assetManager';
 import { DIARY_THEME } from '@/theme/diaryTheme';
@@ -85,15 +85,14 @@ function LayerThumbnail({
   }
 
   if (object.objectType === 'sticker') {
-    const def = getStickerById(object.content.stickerId);
+    const src = getStickerImageSource(object.content.stickerId);
     return (
-      <View
-        style={[
-          styles.thumbBox,
-          { backgroundColor: def?.badgeColor ?? '#FFF9EE' },
-        ]}
-      >
-        <Text style={styles.emojiThumb}>{def?.emoji ?? '✨'}</Text>
+      <View style={[styles.thumbBox, { backgroundColor: '#FAF7F2' }]}>
+        {src ? (
+          <Image source={src} style={styles.stickerThumb} resizeMode="contain" />
+        ) : (
+          <Ionicons name="sparkles-outline" size={18} color={DIARY_THEME.inkMuted} />
+        )}
       </View>
     );
   }
@@ -598,8 +597,9 @@ const styles = StyleSheet.create({
     borderRadius: 10,
     backgroundColor: DIARY_THEME.bgSoft,
   },
-  emojiThumb: {
-    fontSize: 22,
+  stickerThumb: {
+    width: 34,
+    height: 34,
   },
   textBadge: {
     fontSize: 20,

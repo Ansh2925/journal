@@ -142,21 +142,43 @@ export function createStickyNoteObject(
   };
 }
 
-export function createStickerObject(stickerId: string, layerOrder: number): StickerObject {
+export function createStickerObject(
+  stickerId: string,
+  layerOrder: number,
+  options?: {
+    centerX?: number;
+    centerY?: number;
+    creatorId?: string;
+  }
+): StickerObject {
   const def = getStickerById(stickerId);
+  const resolvedId = def?.id ?? stickerId;
+  const width = def?.defaultWidth ?? 200;
+  const height =
+    def && def.sourceWidth > 0
+      ? Math.round((width * def.sourceHeight) / def.sourceWidth)
+      : def?.defaultHeight ?? 200;
+
   return {
     id: generateId('stk'),
     objectType: 'sticker',
-    position: { x: 540, y: 760 },
+    position: {
+      x: options?.centerX ?? LOGICAL_PAGE_DIMENSIONS.width / 2,
+      y: options?.centerY ?? LOGICAL_PAGE_DIMENSIONS.height / 2,
+    },
     dimensions: {
-      width: def?.defaultWidth ?? 170,
-      height: def?.defaultHeight ?? 170,
+      width,
+      height,
     },
     rotation: 0,
     layerOrder,
     opacity: 1,
     content: {
-      stickerId,
+      stickerId: resolvedId,
+      assetPath: def?.assetPath,
+      collectionId: def?.collectionId,
+      creatorId: options?.creatorId ?? 'local_user',
+      createdAt: Date.now(),
     },
   };
 }

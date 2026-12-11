@@ -109,6 +109,10 @@ export interface PhotoObjectContent {
 
 export interface StickerObjectContent {
   stickerId: string;
+  assetPath?: string;
+  collectionId?: string;
+  creatorId?: string;
+  createdAt?: number;
   flipX?: boolean;
 }
 
@@ -214,23 +218,41 @@ export interface LocalAsset {
   createdAt: number;
 }
 
-export interface StickerDefinition {
+export type StickerCategory =
+  | 'flowers'
+  | 'plants'
+  | 'cute'
+  | 'weather_seasons'
+  | 'work'
+  | 'entertainment'
+  | 'study'
+  | 'agenda'
+  | 'festival'
+  | 'love'
+  | 'party'
+  | 'fashion'
+  | 'activities';
+
+export interface StickerCollection {
   id: string;
   name: string;
   category: StickerCategory;
-  emoji: string;
-  tint: string;
-  badgeColor: string;
+  cardColor: string;
+  previewStickerIds: string[];
+  stickerIds: string[];
+}
+
+export interface StickerDefinition {
+  id: string;
+  collectionId: string;
+  name: string;
+  category: StickerCategory;
+  assetPath: string;
+  sourceWidth: number;
+  sourceHeight: number;
   defaultWidth: number;
   defaultHeight: number;
 }
-
-export type StickerCategory =
-  | 'botanical'
-  | 'cozy'
-  | 'washi_tape'
-  | 'moods'
-  | 'seasonal';
 
 export interface DecorativePreset {
   id: string;

@@ -7,15 +7,15 @@ import {
   FlatList,
   Image,
   Pressable,
-  ScrollView,
   StyleSheet,
   Text,
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { createPhotoObject, createStickerObject } from '@/document/factories';
-import { STICKER_CATALOG, STICKER_CATEGORIES } from '@/document/stickers';
-import { LocalAsset, StickerCategory } from '@/document/types';
+import { STICKER_CATALOG } from '@/document/stickers';
+import { LocalAsset } from '@/document/types';
+import { StickerBrowser } from '@/editor/StickerBrowser';
 import { resolveAssetUri } from '@/storage/assetManager';
 import { useEditorStore } from '@/store/useEditorStore';
 import { useLibraryStore } from '@/store/useLibraryStore';
@@ -26,7 +26,6 @@ type LibraryTab = 'stickers' | 'photos';
 export default function StickerAndAssetLibraryScreen() {
   const { journalId } = useLocalSearchParams<{ journalId?: string }>();
   const [activeTab, setActiveTab] = useState<LibraryTab>('stickers');
-  const [category, setCategory] = useState<StickerCategory | 'all'>('all');
 
   const journals = useLibraryStore((state) => state.journals);
   const assets = useLibraryStore((state) => state.assets);
@@ -45,11 +44,6 @@ export default function StickerAndAssetLibraryScreen() {
 
   const targetJournalId =
     journalId ?? activePage?.journalId ?? journals[0]?.id ?? null;
-
-  const filteredStickers = useMemo(() => {
-    if (category === 'all') return STICKER_CATALOG;
-    return STICKER_CATALOG.filter((item) => item.category === category);
-  }, [category]);
 
   const filteredAssets = useMemo(() => {
     if (!journalId) return assets;
@@ -192,68 +186,10 @@ export default function StickerAndAssetLibraryScreen() {
       </View>
 
       {activeTab === 'stickers' ? (
-        <View style={{ flex: 1 }}>
-          <ScrollView
-            horizontal
-            showsHorizontalScrollIndicator={false}
-            style={styles.catBar}
-            contentContainerStyle={styles.catBarContent}
-          >
-            <Pressable
-              onPress={() => setCategory('all')}
-              style={[styles.catPill, category === 'all' && styles.catPillActive]}
-            >
-              <Text
-                style={[
-                  styles.catText,
-                  category === 'all' && styles.catTextActive,
-                ]}
-              >
-                All
-              </Text>
-            </Pressable>
-            {STICKER_CATEGORIES.map((cat) => {
-              const active = category === cat.id;
-              return (
-                <Pressable
-                  key={cat.id}
-                  onPress={() => setCategory(cat.id)}
-                  style={[styles.catPill, active && styles.catPillActive]}
-                >
-                  <Text style={[styles.catText, active && styles.catTextActive]}>
-                    {cat.label}
-                  </Text>
-                </Pressable>
-              );
-            })}
-          </ScrollView>
-
-          <FlatList
-            data={filteredStickers}
-            keyExtractor={(item) => item.id}
-            numColumns={3}
-            contentContainerStyle={styles.stickerGrid}
-            columnWrapperStyle={styles.stickerRow}
-            renderItem={({ item }) => (
-              <Pressable
-                onPress={() => handleSelectSticker(item.id)}
-                style={styles.stickerCard}
-              >
-                <View
-                  style={[
-                    styles.stickerBubble,
-                    { backgroundColor: item.badgeColor },
-                  ]}
-                >
-                  <Text style={styles.stickerEmoji}>{item.emoji}</Text>
-                </View>
-                <Text numberOfLines={1} style={styles.stickerName}>
-                  {item.name}
-                </Text>
-              </Pressable>
-            )}
-          />
-        </View>
+        <StickerBrowser
+          showHeader={false}
+          onSelectSticker={(sticker) => handleSelectSticker(sticker.id)}
+        />
       ) : filteredAssets.length === 0 ? (
         <View style={styles.emptyAssets}>
           <Ionicons
@@ -309,7 +245,7 @@ export default function StickerAndAssetLibraryScreen() {
 const styles = StyleSheet.create({
   safeArea: {
     flex: 1,
-    backgroundColor: DIARY_THEME.bgDesk,
+    backgroundColor: '#FAF7F2',
   },
   header: {
     flexDirection: 'row',
@@ -348,7 +284,7 @@ const styles = StyleSheet.create({
   segmentWrap: {
     flexDirection: 'row',
     marginHorizontal: 18,
-    marginBottom: 12,
+    marginBottom: 10,
     backgroundColor: DIARY_THEME.bgSoft,
     padding: 4,
     borderRadius: 14,
@@ -370,70 +306,6 @@ const styles = StyleSheet.create({
   segmentTextActive: {
     color: DIARY_THEME.inkPrimary,
     fontWeight: '700',
-  },
-  catBar: {
-    maxHeight: 46,
-  },
-  catBarContent: {
-    paddingHorizontal: 18,
-    gap: 8,
-    alignItems: 'center',
-  },
-  catPill: {
-    paddingHorizontal: 14,
-    paddingVertical: 7,
-    borderRadius: 999,
-    backgroundColor: DIARY_THEME.bgCard,
-    borderWidth: 1,
-    borderColor: DIARY_THEME.borderWarm,
-  },
-  catPillActive: {
-    backgroundColor: DIARY_THEME.accentTerracotta,
-    borderColor: DIARY_THEME.accentTerracotta,
-  },
-  catText: {
-    fontSize: 12,
-    fontWeight: '600',
-    color: DIARY_THEME.inkPrimary,
-  },
-  catTextActive: {
-    color: '#FFFDF8',
-  },
-  stickerGrid: {
-    padding: 18,
-  },
-  stickerRow: {
-    gap: 12,
-    marginBottom: 12,
-  },
-  stickerCard: {
-    flex: 1,
-    maxWidth: '33%',
-    backgroundColor: DIARY_THEME.bgCard,
-    borderWidth: 1,
-    borderColor: DIARY_THEME.borderWarm,
-    borderRadius: 16,
-    paddingVertical: 14,
-    paddingHorizontal: 8,
-    alignItems: 'center',
-  },
-  stickerBubble: {
-    width: 60,
-    height: 60,
-    borderRadius: 20,
-    justifyContent: 'center',
-    alignItems: 'center',
-    borderWidth: 2,
-    borderColor: '#FFFFFF',
-  },
-  stickerEmoji: {
-    fontSize: 32,
-  },
-  stickerName: {
-    marginTop: 8,
-    fontSize: 12,
-    fontWeight: '600',
-    color: DIARY_THEME.inkPrimary,
   },
   emptyAssets: {
     flex: 1,

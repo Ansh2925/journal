@@ -37,6 +37,7 @@ import {
   createDecorativeObject,
   createDrawingFromLogicalStroke,
   createPhotoObject,
+  createStickerObject,
   createStickyNoteObject,
   createTextObject,
 } from '@/document/factories';
@@ -54,6 +55,7 @@ import { ContextualObjectBar } from '@/editor/ContextualObjectBar';
 import { DrawToolbar } from '@/editor/DrawToolbar';
 import { InteractiveCanvas } from '@/editor/InteractiveCanvas';
 import { LayerPanel } from '@/editor/LayerPanel';
+import { StickerBrowser } from '@/editor/StickerBrowser';
 import { TextFormattingToolbar } from '@/editor/TextFormattingToolbar';
 import { useEditorStore } from '@/store/useEditorStore';
 import { useLibraryStore } from '@/store/useLibraryStore';
@@ -781,10 +783,9 @@ export default function JournalPageEditorScreen() {
 
             <Pressable
               onPress={() =>
-                router.push({
-                  pathname: '/assets',
-                  params: { journalId: activePage.journalId },
-                })
+                setActiveToolSheet(
+                  activeToolSheet === 'stickers' ? 'none' : 'stickers'
+                )
               }
               style={styles.dockItem}
             >
@@ -849,6 +850,29 @@ export default function JournalPageEditorScreen() {
           />
         </View>
       ) : null}
+
+      {/* Sticker library picker sheet */}
+      <Modal
+        visible={activeToolSheet === 'stickers'}
+        animationType="slide"
+        presentationStyle="pageSheet"
+        onRequestClose={() => setActiveToolSheet('none')}
+      >
+        <SafeAreaView style={styles.stickerSheetSafe} edges={['top', 'bottom']}>
+          <StickerBrowser
+            onClose={() => setActiveToolSheet('none')}
+            onSelectSticker={(sticker) => {
+              addObject(
+                createStickerObject(sticker.id, activePage.objects.length + 1, {
+                  centerX: activePage.dimensions.width / 2,
+                  centerY: activePage.dimensions.height / 2,
+                })
+              );
+              setActiveToolSheet('none');
+            }}
+          />
+        </SafeAreaView>
+      </Modal>
 
       {/* Layer management panel */}
       <LayerPanel
@@ -1210,6 +1234,10 @@ const styles = StyleSheet.create({
     borderTopRightRadius: 24,
     padding: 20,
     paddingBottom: 32,
+  },
+  stickerSheetSafe: {
+    flex: 1,
+    backgroundColor: '#FAF7F2',
   },
   sheetTitle: {
     fontSize: 16,

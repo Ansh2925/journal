@@ -171,23 +171,6 @@ export function buildSkiaParagraph(params: {
   return paragraph;
 }
 
-export function buildEmojiParagraph(
-  text: string,
-  fontSize: number,
-  width: number
-): SkParagraph {
-  const builder = Skia.ParagraphBuilder.Make({
-    textAlign: TextAlign.Center,
-    textStyle: {
-      fontSize: Math.max(12, fontSize),
-    },
-  });
-  builder.addText(text);
-  const paragraph = builder.build();
-  paragraph.layout(Math.max(16, width));
-  return paragraph;
-}
-
 export function hitTestPageObjects(
   objects: PageObject[],
   logicalX: number,

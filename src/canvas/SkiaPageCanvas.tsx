@@ -15,6 +15,7 @@ import { JournalPage } from '@/document/types';
 import { getTextColorForBackground } from '@/theme/diaryTheme';
 import { SkiaObjectNode } from './SkiaObjectNode';
 import { buildPaperPatternPath, buildSkiaParagraph } from './skiaHelpers';
+import { getStickerCacheKey } from './useSkiaImageMap';
 
 export interface LiveTextBoxOverride {
   id: string;
@@ -114,15 +115,6 @@ export function SkiaPageCanvas({
           />
         ) : null}
 
-        {/* Entry date header */}
-        <Paragraph
-          paragraph={dateParagraph}
-          x={width * 0.06}
-          y={height * 0.025}
-          width={width * 0.6}
-          opacity={0.55}
-        />
-
         {/* Ordered page objects */}
         {orderedObjects.map((obj) => {
           const isResizingText =
@@ -132,17 +124,17 @@ export function SkiaPageCanvas({
 
           const effectiveObject = isResizingText
             ? {
-                ...obj,
-                position: {
-                  x: liveTextBoxOverride.x,
-                  y: liveTextBoxOverride.y,
-                },
-                dimensions: {
-                  width: liveTextBoxOverride.width,
-                  height: liveTextBoxOverride.height,
-                },
-                rotation: liveTextBoxOverride.rotation,
-              }
+              ...obj,
+              position: {
+                x: liveTextBoxOverride.x,
+                y: liveTextBoxOverride.y,
+              },
+              dimensions: {
+                width: liveTextBoxOverride.width,
+                height: liveTextBoxOverride.height,
+              },
+              rotation: liveTextBoxOverride.rotation,
+            }
             : obj;
 
           return (
@@ -153,7 +145,9 @@ export function SkiaPageCanvas({
               skImage={
                 obj.objectType === 'photo'
                   ? imagesByAssetId[obj.content.assetId]
-                  : undefined
+                  : obj.objectType === 'sticker'
+                    ? imagesByAssetId[getStickerCacheKey(obj.content.stickerId)]
+                    : undefined
               }
               liveTransform={
                 selectedObjectId === obj.id && !isResizingText
@@ -176,6 +170,15 @@ export function SkiaPageCanvas({
             strokeJoin="round"
           />
         ) : null}
+
+        {/* Entry date header (always rendered above all page elements) */}
+        <Paragraph
+          paragraph={dateParagraph}
+          x={width * 0.06}
+          y={height * 0.025}
+          width={width * 0.6}
+          opacity={0.78}
+        />
 
         {/* Subtle inner paper border */}
         <Rect
