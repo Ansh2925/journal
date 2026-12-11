@@ -11,7 +11,8 @@ import {
 import React, { useMemo } from 'react';
 import { StyleSheet, View } from 'react-native';
 import { DerivedValue, SharedValue } from 'react-native-reanimated';
-import { JournalPage } from '@/document/types';
+import { DrawingToolType, JournalPage } from '@/document/types';
+import { getDrawingToolConfig } from '@/drawing/tools';
 import { getTextColorForBackground } from '@/theme/diaryTheme';
 import { SkiaObjectNode } from './SkiaObjectNode';
 import { buildPaperPatternPath, buildSkiaParagraph } from './skiaHelpers';
@@ -26,6 +27,15 @@ export interface LiveTextBoxOverride {
   rotation: number;
 }
 
+export interface RemoteLiveStroke {
+  strokeId: string;
+  svgPath: string;
+  color: string;
+  strokeWidth: number;
+  opacity: number;
+  tool: DrawingToolType;
+}
+
 interface SkiaPageCanvasProps {
   page: JournalPage;
   width: number;
@@ -38,6 +48,8 @@ interface SkiaPageCanvasProps {
   liveStrokeSvgPath?: SharedValue<string>;
   liveStrokeColor?: string;
   liveStrokeWidth?: number;
+  liveStrokeTool?: DrawingToolType;
+  remoteLiveStrokes?: RemoteLiveStroke[];
 }
 
 export function SkiaPageCanvas({
@@ -52,7 +64,10 @@ export function SkiaPageCanvas({
   liveStrokeSvgPath,
   liveStrokeColor = '#3A2F28',
   liveStrokeWidth = 8,
+  liveStrokeTool = 'ballpoint',
+  remoteLiveStrokes = [],
 }: SkiaPageCanvasProps) {
+  const activeToolCfg = getDrawingToolConfig(liveStrokeTool);
   const scale = Math.min(
     width / page.dimensions.width,
     height / page.dimensions.height
@@ -159,15 +174,41 @@ export function SkiaPageCanvas({
           );
         })}
 
-        {/* Active in-progress drawing stroke (UI-thread path string) */}
+        {/* Active in-progress remote collaboration strokes */}
+        {remoteLiveStrokes.map((rs) => {
+          const rCfg = getDrawingToolConfig(rs.tool);
+          return (
+            <Path
+              key={rs.strokeId}
+              path={rs.svgPath}
+              color={rs.color}
+              style="stroke"
+              strokeWidth={Math.max(
+                1.5,
+                rs.strokeWidth * rCfg.widthMultiplier * scale
+              )}
+              strokeCap={rCfg.cap}
+              strokeJoin="round"
+              opacity={rs.opacity}
+              blendMode={rCfg.blendMode}
+            />
+          );
+        })}
+
+        {/* Active in-progress drawing stroke */}
         {liveStrokeSvgPath ? (
           <Path
             path={liveStrokeSvgPath}
             color={liveStrokeColor}
             style="stroke"
-            strokeWidth={Math.max(1.5, liveStrokeWidth * scale)}
-            strokeCap="round"
+            strokeWidth={Math.max(
+              1.5,
+              liveStrokeWidth * activeToolCfg.widthMultiplier * scale
+            )}
+            strokeCap={activeToolCfg.cap}
             strokeJoin="round"
+            opacity={activeToolCfg.opacity}
+            blendMode={activeToolCfg.blendMode}
           />
         ) : null}
 

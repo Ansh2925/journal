@@ -22,8 +22,10 @@ import Animated, {
   useSharedValue,
   withTiming,
 } from 'react-native-reanimated';
+import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useSkiaImageMap } from '@/canvas/useSkiaImageMap';
+import { RemoteLiveStroke } from '@/canvas/SkiaPageCanvas';
 import {
   INK_COLOR_PALETTE,
   LOGICAL_PAGE_DIMENSIONS,
@@ -33,9 +35,7 @@ import {
 } from '@/document/constants';
 import { DECORATIVE_PRESETS } from '@/document/decoratives';
 import {
-  appendLogicalStrokeToDrawing,
   createDecorativeObject,
-  createDrawingFromLogicalStroke,
   createPhotoObject,
   createStickerObject,
   createStickyNoteObject,
@@ -45,14 +45,31 @@ import { findOverlappingObjects } from '@/document/layers';
 import { PAGE_TEMPLATES } from '@/document/templates';
 import {
   DrawingPoint,
+  DrawingToolType,
+  EraserMode,
   LocalAsset,
   PageObject,
   PhotoFrameStyle,
   TextFontId,
   TextObjectContent,
 } from '@/document/types';
+import {
+  emitDrawingCollabEvent,
+  subscribeDrawingCollabEvents,
+} from '@/drawing/collaboration';
+import {
+  applyEraserStep,
+  clearAllUserDrawings,
+  commitCompletedStroke,
+} from '@/drawing/drawingPersistence';
+import { pointsToSmoothSvgPath } from '@/drawing/strokeSmoothing';
+import {
+  DRAWING_COLOR_PRESETS,
+  getDrawingToolConfig,
+  STROKE_THICKNESS_PRESETS,
+} from '@/drawing/tools';
 import { ContextualObjectBar } from '@/editor/ContextualObjectBar';
-import { DrawToolbar } from '@/editor/DrawToolbar';
+import { DrawingToolbar } from '@/editor/drawing/DrawingToolbar';
 import { InteractiveCanvas } from '@/editor/InteractiveCanvas';
 import { LayerPanel } from '@/editor/LayerPanel';
 import { StickerBrowser } from '@/editor/StickerBrowser';
@@ -117,11 +134,34 @@ export default function JournalPageEditorScreen() {
   const importPhotoAsset = useLibraryStore((state) => state.importPhotoAsset);
   const loadJournalPages = useLibraryStore((state) => state.loadJournalPages);
 
-  // Drawing mode state
+  // Drawing & zoom state
+  const currentUserId = 'local-user';
+  const allowEditOtherUsersDrawings = true;
   const [isDrawingMode, setIsDrawingMode] = useState(false);
-  const [drawColor, setDrawColor] = useState(INK_COLOR_PALETTE[0]);
-  const [drawStrokeWidth, setDrawStrokeWidth] = useState(8);
-  const activeDrawingIdRef = useRef<string | null>(null);
+  const [drawTool, setDrawTool] = useState<DrawingToolType>('ballpoint');
+  const [isEraserActive, setIsEraserActive] = useState(false);
+  const [eraserMode, setEraserMode] = useState<EraserMode>('stroke');
+  const [drawColor, setDrawColor] = useState<string>(
+    DRAWING_COLOR_PRESETS[0].hex
+  );
+  const [customColors, setCustomColors] = useState<string[]>([]);
+  const [drawStrokeWidth, setDrawStrokeWidth] = useState<number>(
+    STROKE_THICKNESS_PRESETS[1].width
+  );
+  const eraserCheckpointRef = useRef(false);
+  const [remoteStrokeRecords, setRemoteStrokeRecords] = useState<
+    Record<
+      string,
+      {
+        strokeId: string;
+        tool: DrawingToolType;
+        color: string;
+        strokeWidth: number;
+        opacity: number;
+        points: DrawingPoint[];
+      }
+    >
+  >({});
 
   // Inline text editing + keyboard tracking
   const [editingTextObjectId, setEditingTextObjectId] = useState<string | null>(
@@ -131,8 +171,29 @@ export default function JournalPageEditorScreen() {
   const [keyboardHeight, setKeyboardHeight] = useState(0);
   const [baseRootHeight, setBaseRootHeight] = useState(windowHeight);
   const [currentRootHeight, setCurrentRootHeight] = useState(windowHeight);
-  const [stageBounds, setStageBounds] = useState({ y: 64, height: 480 });
+  const [stageBounds, setStageBounds] = useState({
+    y: 64,
+    width: windowWidth,
+    height: 480,
+  });
   const canvasShiftY = useSharedValue(0);
+
+  // Two-finger page viewport zoom (0.55x - 3.0x) & simultaneous vertical/horizontal pan
+  const canvasWidthSV = useSharedValue(320);
+  const canvasHeightSV = useSharedValue(450);
+  const stageWidthSV = useSharedValue(windowWidth);
+  const stageHeightSV = useSharedValue(480);
+  const savedPageScale = useSharedValue(1);
+  const livePageScale = useSharedValue(1);
+  const pinchStartScale = useSharedValue(1);
+  const savedPageTx = useSharedValue(0);
+  const savedPageTy = useSharedValue(0);
+  const pinchOffsetX = useSharedValue(0);
+  const pinchOffsetY = useSharedValue(0);
+  const panOffsetX = useSharedValue(0);
+  const panOffsetY = useSharedValue(0);
+  const startFocalX = useSharedValue(0);
+  const startFocalY = useSharedValue(0);
 
   // Sticky Note / Banner composer modal state
   const [textModalOpen, setTextModalOpen] = useState(false);
@@ -147,10 +208,67 @@ export default function JournalPageEditorScreen() {
 
   useEffect(() => {
     if (!pageId) return;
-    activeDrawingIdRef.current = null;
+    savedPageScale.set(1);
+    livePageScale.set(1);
+    savedPageTx.set(0);
+    savedPageTy.set(0);
+    pinchOffsetX.set(0);
+    pinchOffsetY.set(0);
+    panOffsetX.set(0);
+    panOffsetY.set(0);
     void openPage(pageId);
     void loadAssets();
-  }, [loadAssets, openPage, pageId]);
+  }, [
+    livePageScale,
+    loadAssets,
+    openPage,
+    pageId,
+    panOffsetX,
+    panOffsetY,
+    pinchOffsetX,
+    pinchOffsetY,
+    savedPageScale,
+    savedPageTx,
+    savedPageTy,
+  ]);
+
+  // Listen to collaborative drawing events for progressive remote stroke rendering
+  useEffect(() => {
+    if (!pageId) return;
+    const unsubscribe = subscribeDrawingCollabEvents((event) => {
+      if (event.pageId !== pageId || event.userId === currentUserId) return;
+      if (event.type === 'drawing_started') {
+        setRemoteStrokeRecords((prev) => ({
+          ...prev,
+          [event.strokeId]: {
+            strokeId: event.strokeId,
+            tool: event.tool,
+            color: event.color,
+            strokeWidth: event.strokeWidth,
+            opacity: event.opacity,
+            points: [event.point],
+          },
+        }));
+      } else if (event.type === 'drawing_updated') {
+        setRemoteStrokeRecords((prev) => {
+          const existing = prev[event.strokeId];
+          if (!existing) return prev;
+          return {
+            ...prev,
+            [event.strokeId]: { ...existing, points: event.points },
+          };
+        });
+      } else if (event.type === 'drawing_completed') {
+        setRemoteStrokeRecords((prev) => {
+          if (!prev[event.strokeId]) return prev;
+          const next = { ...prev };
+          delete next[event.strokeId];
+          return next;
+        });
+      }
+    });
+    return unsubscribe;
+  }, [currentUserId, pageId]);
 
   useEffect(() => {
     const subscription = AppState.addEventListener('change', (nextState) => {
@@ -245,6 +363,24 @@ export default function JournalPageEditorScreen() {
     canvasHeight / LOGICAL_PAGE_DIMENSIONS.height
   );
 
+  useEffect(() => {
+    canvasWidthSV.set(canvasWidth);
+    canvasHeightSV.set(canvasHeight);
+  }, [canvasHeight, canvasHeightSV, canvasWidth, canvasWidthSV]);
+
+  const remoteLiveStrokes: RemoteLiveStroke[] = useMemo(
+    () =>
+      Object.values(remoteStrokeRecords).map((r) => ({
+        strokeId: r.strokeId,
+        tool: r.tool,
+        color: r.color,
+        strokeWidth: r.strokeWidth,
+        opacity: r.opacity,
+        svgPath: pointsToSmoothSvgPath(r.points, canvasScale, canvasScale),
+      })),
+    [canvasScale, remoteStrokeRecords]
+  );
+
   // Keep active inline text box cleanly visible above keyboard & formatting bar
   useEffect(() => {
     if (!isKeyboardOpen || !editingTextObjectId || !activePage) {
@@ -260,14 +396,19 @@ export default function JournalPageEditorScreen() {
       return;
     }
 
-    const canvasTopOnScreen =
-      stageBounds.y + Math.max(0, (stageBounds.height - canvasHeight) / 2);
+    const s = savedPageScale.get();
+    const ty = savedPageTy.get();
+    const canvasCenterYOnScreen = stageBounds.y + stageBounds.height / 2 + ty;
     const boxBottomOnScreen =
-      canvasTopOnScreen +
-      (editingObj.position.y + editingObj.dimensions.height / 2) * canvasScale;
+      canvasCenterYOnScreen +
+      ((editingObj.position.y + editingObj.dimensions.height / 2) * canvasScale -
+        canvasHeight / 2) *
+      s;
     const boxTopOnScreen =
-      canvasTopOnScreen +
-      (editingObj.position.y - editingObj.dimensions.height / 2) * canvasScale;
+      canvasCenterYOnScreen +
+      ((editingObj.position.y - editingObj.dimensions.height / 2) * canvasScale -
+        canvasHeight / 2) *
+      s;
 
     const toolbarReserve = 68;
     const visibleBottomLimit = windowHeight - keyboardHeight - toolbarReserve;
@@ -288,14 +429,130 @@ export default function JournalPageEditorScreen() {
     editingTextObjectId,
     isKeyboardOpen,
     keyboardHeight,
+    savedPageScale,
+    savedPageTy,
     stageBounds.height,
     stageBounds.y,
     windowHeight,
   ]);
 
-  const stageAnimatedStyle = useAnimatedStyle(() => ({
-    transform: [{ translateY: canvasShiftY.get() }],
-  }));
+  const clampPagePan = useCallback(
+    (tx: number, ty: number, scale: number) => {
+      'worklet';
+      if (scale <= 1.02) {
+        return { x: 0, y: 0 };
+      }
+      const maxX = Math.max(
+        40,
+        (canvasWidthSV.get() * scale - stageWidthSV.get()) / 2 + 40
+      );
+      const maxY = Math.max(
+        40,
+        (canvasHeightSV.get() * scale - stageHeightSV.get()) / 2 + 40
+      );
+      return {
+        x: Math.max(-maxX, Math.min(maxX, tx)),
+        y: Math.max(-maxY, Math.min(maxY, ty)),
+      };
+    },
+    [canvasHeightSV, canvasWidthSV, stageHeightSV, stageWidthSV]
+  );
+
+  // Page two-finger zoom & pan active only when no element on the page is selected
+  const canNavigatePage =
+    !textModalOpen &&
+    activeToolSheet === 'none' &&
+    !editingTextObjectId &&
+    !selectedObjectId;
+
+  const pagePinchGesture = Gesture.Pinch()
+    .enabled(canNavigatePage)
+    .onStart((e) => {
+      const s0 = savedPageScale.get();
+      pinchStartScale.set(s0);
+      startFocalX.set(e.focalX);
+      startFocalY.set(e.focalY);
+      pinchOffsetX.set(0);
+      pinchOffsetY.set(0);
+    })
+    .onUpdate((e) => {
+      const s0 = pinchStartScale.get();
+      const nextS = Math.max(0.55, Math.min(3.0, s0 * e.scale));
+      livePageScale.set(nextS);
+      const ratio = nextS / Math.max(0.01, s0);
+      const cx = stageWidthSV.get() / 2;
+      const cy = stageHeightSV.get() / 2;
+      const anchorX = startFocalX.get() - cx - savedPageTx.get();
+      const anchorY = startFocalY.get() - cy - savedPageTy.get();
+      pinchOffsetX.set(anchorX * (1 - ratio));
+      pinchOffsetY.set(anchorY * (1 - ratio));
+    })
+    .onEnd(() => {
+      const finalS = livePageScale.get();
+      savedPageScale.set(finalS);
+      const clamped = clampPagePan(
+        savedPageTx.get() + pinchOffsetX.get(),
+        savedPageTy.get() + pinchOffsetY.get(),
+        finalS
+      );
+      savedPageTx.set(clamped.x);
+      savedPageTy.set(clamped.y);
+      pinchOffsetX.set(0);
+      pinchOffsetY.set(0);
+    })
+    .onFinalize(() => {
+      pinchOffsetX.set(0);
+      pinchOffsetY.set(0);
+    });
+
+  // Two-finger vertical & horizontal panning when zoomed in
+  const pageTwoFingerPanGesture = Gesture.Pan()
+    .enabled(canNavigatePage)
+    .minPointers(2)
+    .maxPointers(2)
+    .minDistance(2)
+    .onStart(() => {
+      panOffsetX.set(0);
+      panOffsetY.set(0);
+    })
+    .onUpdate((e) => {
+      panOffsetX.set(e.translationX);
+      panOffsetY.set(e.translationY);
+    })
+    .onEnd(() => {
+      const clamped = clampPagePan(
+        savedPageTx.get() + panOffsetX.get(),
+        savedPageTy.get() + panOffsetY.get(),
+        livePageScale.get()
+      );
+      savedPageTx.set(clamped.x);
+      savedPageTy.set(clamped.y);
+      panOffsetX.set(0);
+      panOffsetY.set(0);
+    })
+    .onFinalize(() => {
+      panOffsetX.set(0);
+      panOffsetY.set(0);
+    });
+
+  const pageViewportGesture = Gesture.Simultaneous(
+    pagePinchGesture,
+    pageTwoFingerPanGesture
+  );
+
+  const stageAnimatedStyle = useAnimatedStyle(() => {
+    const s = livePageScale.get();
+    const rawTx = savedPageTx.get() + pinchOffsetX.get() + panOffsetX.get();
+    const rawTy = savedPageTy.get() + pinchOffsetY.get() + panOffsetY.get();
+    const clamped = clampPagePan(rawTx, rawTy, s);
+    return {
+      transform: [
+        { translateX: clamped.x },
+        { translateY: clamped.y + canvasShiftY.get() },
+        { scale: s },
+      ],
+    };
+  });
 
   async function handleBack() {
     setEditingTextObjectId(null);
@@ -322,52 +579,145 @@ export default function JournalPageEditorScreen() {
     Keyboard.dismiss();
     selectObject(null);
     setActiveToolSheet('none');
-    activeDrawingIdRef.current = null;
-    setDrawColor(
-      activePage?.background.backgroundId === 'midnight-sky'
-        ? '#FBF6EE'
-        : INK_COLOR_PALETTE[0]
-    );
+    setIsEraserActive(false);
+    if (
+      activePage?.background.backgroundId === 'midnight-sky' &&
+      drawColor.toUpperCase() === '#1F1F1F'
+    ) {
+      setDrawColor('#FFFFFF');
+    }
     setIsDrawingMode(true);
   }
 
   function exitDrawMode() {
     setIsDrawingMode(false);
-    activeDrawingIdRef.current = null;
+    setIsEraserActive(false);
   }
 
+  const handleStrokeStart = useCallback(
+    (strokeId: string, point: DrawingPoint) => {
+      if (!activePage) return;
+      const cfg = getDrawingToolConfig(drawTool);
+      emitDrawingCollabEvent({
+        type: 'drawing_started',
+        pageId: activePage.id,
+        strokeId,
+        userId: currentUserId,
+        tool: drawTool,
+        color: drawColor,
+        strokeWidth: drawStrokeWidth,
+        opacity: cfg.opacity,
+        point,
+        timestamp: Date.now(),
+      });
+    },
+    [activePage, currentUserId, drawColor, drawStrokeWidth, drawTool]
+  );
+
+  const handleStrokeProgress = useCallback(
+    (strokeId: string, points: DrawingPoint[]) => {
+      if (!activePage) return;
+      emitDrawingCollabEvent({
+        type: 'drawing_updated',
+        pageId: activePage.id,
+        strokeId,
+        userId: currentUserId,
+        points: [...points],
+        timestamp: Date.now(),
+      });
+    },
+    [activePage, currentUserId]
+  );
+
   const handleCompleteStroke = useCallback(
-    (points: DrawingPoint[]) => {
+    (points: DrawingPoint[], strokeId?: string) => {
       const currentPage = useEditorStore.getState().activePage;
       if (!currentPage) return;
-
-      const existingId = activeDrawingIdRef.current;
-      const existingObj = existingId
-        ? currentPage.objects.find(
-          (o) => o.id === existingId && o.objectType === 'drawing'
-        )
-        : undefined;
-
-      if (existingObj && existingObj.objectType === 'drawing') {
-        updateObject(existingObj.id, (obj) =>
-          obj.objectType === 'drawing'
-            ? appendLogicalStrokeToDrawing(obj, points, drawColor, drawStrokeWidth)
-            : obj
-        );
-      } else {
-        const created = createDrawingFromLogicalStroke(
-          currentPage.objects.length + 1,
-          points,
-          drawColor,
-          drawStrokeWidth
-        );
-        activeDrawingIdRef.current = created.id;
-        addObject(created);
-        selectObject(null);
-      }
+      commitCompletedStroke({
+        pageId: currentPage.id,
+        strokeId:
+          strokeId ??
+          `stroke_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+        rawPoints: points,
+        tool: drawTool,
+        color: drawColor,
+        strokeWidth: drawStrokeWidth,
+        userId: currentUserId,
+        activeDrawingGroupId: null,
+      });
     },
-    [addObject, drawColor, drawStrokeWidth, selectObject, updateObject]
+    [currentUserId, drawColor, drawStrokeWidth, drawTool]
   );
+
+  const handleEraseAtPoint = useCallback(
+    (logicalX: number, logicalY: number) => {
+      const currentPage = useEditorStore.getState().activePage;
+      if (!currentPage) return;
+      const eraseRadius = Math.max(14, drawStrokeWidth * 2.2);
+      applyEraserStep({
+        pageId: currentPage.id,
+        logicalX,
+        logicalY,
+        radius: eraseRadius,
+        mode: eraserMode,
+        userId: currentUserId,
+        allowEditOthers: allowEditOtherUsersDrawings,
+        onCheckpointBeforeErase: () => {
+          if (!eraserCheckpointRef.current) {
+            commitHistoryCheckpoint();
+            eraserCheckpointRef.current = true;
+          }
+        },
+      });
+    },
+    [
+      allowEditOtherUsersDrawings,
+      commitHistoryCheckpoint,
+      currentUserId,
+      drawStrokeWidth,
+      eraserMode,
+    ]
+  );
+
+  const handleEraseStart = useCallback(
+    (logicalX: number, logicalY: number) => {
+      eraserCheckpointRef.current = false;
+      handleEraseAtPoint(logicalX, logicalY);
+    },
+    [handleEraseAtPoint]
+  );
+
+  const handleEraseEnd = useCallback(() => {
+    eraserCheckpointRef.current = false;
+  }, []);
+
+  const handleClearDrawings = useCallback(() => {
+    if (!activePage) return;
+    clearAllUserDrawings({
+      pageId: activePage.id,
+      userId: currentUserId,
+      allowEditOthers: allowEditOtherUsersDrawings,
+    });
+  }, [activePage, allowEditOtherUsersDrawings, currentUserId]);
+
+  const handleDrawingUndo = useCallback(() => {
+    undo();
+    if (activePage) {
+      emitDrawingCollabEvent({
+        type: 'drawing_undone',
+        pageId: activePage.id,
+        userId: currentUserId,
+        timestamp: Date.now(),
+      });
+    }
+  }, [activePage, currentUserId, undo]);
+
+  const handleAddCustomColor = useCallback((hex: string) => {
+    const clean = hex.toUpperCase();
+    setCustomColors((prev) =>
+      [clean, ...prev.filter((c) => c !== clean)].slice(0, 8)
+    );
+  }, []);
 
   function handleAddNewText() {
     if (!activePage) return;
@@ -449,32 +799,29 @@ export default function JournalPageEditorScreen() {
     setTextModalOpen(true);
   }
 
-  const openEditForObject = useCallback(
-    (obj: PageObject) => {
-      if (obj.objectType === 'text') {
-        handleStartEditingText(obj);
-        return;
-      }
-      if (obj.objectType === 'sticky_note') {
-        setComposerMode('sticky_note');
-        setEditingObjectId(obj.id);
-        setDraftText(obj.content.text);
-        setDraftFontId(obj.content.fontId);
-        setDraftColor(obj.content.textColor);
-        setDraftNoteColor(obj.content.noteColor);
-        setTextModalOpen(true);
-      } else if (
-        obj.objectType === 'decorative' &&
-        obj.content.variant === 'ribbon_banner'
-      ) {
-        setComposerMode('banner');
-        setEditingObjectId(obj.id);
-        setDraftText(obj.content.label ?? '');
-        setTextModalOpen(true);
-      }
-    },
-    [handleStartEditingText]
-  );
+  function openEditForObject(obj: PageObject) {
+    if (obj.objectType === 'text') {
+      handleStartEditingText(obj);
+      return;
+    }
+    if (obj.objectType === 'sticky_note') {
+      setComposerMode('sticky_note');
+      setEditingObjectId(obj.id);
+      setDraftText(obj.content.text);
+      setDraftFontId(obj.content.fontId);
+      setDraftColor(obj.content.textColor);
+      setDraftNoteColor(obj.content.noteColor);
+      setTextModalOpen(true);
+    } else if (
+      obj.objectType === 'decorative' &&
+      obj.content.variant === 'ribbon_banner'
+    ) {
+      setComposerMode('banner');
+      setEditingObjectId(obj.id);
+      setDraftText(obj.content.label ?? '');
+      setTextModalOpen(true);
+    }
+  }
 
   function handleConfirmTextComposer() {
     const trimmed = draftText.trim();
@@ -693,38 +1040,67 @@ export default function JournalPageEditorScreen() {
         </View>
       ) : null}
 
-      {/* Freeform Skia canvas stage */}
-      <View
-        style={styles.stage}
-        onLayout={(e) => {
-          const { y, height } = e.nativeEvent.layout;
-          setStageBounds({ y, height });
-        }}
-      >
-        <Animated.View style={stageAnimatedStyle}>
-          <InteractiveCanvas
-            page={activePage}
-            width={canvasWidth}
-            height={canvasHeight}
-            imagesByAssetId={imagesByAssetId}
-            selectedObjectId={selectedObjectId}
-            editingTextObjectId={editingTextObjectId}
-            isDrawingMode={isDrawingMode}
-            drawColor={drawColor}
-            drawStrokeWidth={drawStrokeWidth}
-            gesturesEnabled={!textModalOpen && activeToolSheet === 'none'}
-            onSelectObject={selectObject}
-            onDoubleTapObject={openEditForObject}
-            onStartEditingText={handleStartEditingText}
-            onChangeInlineText={handleChangeInlineText}
-            onFinishEditingText={handleFinishEditingText}
-            onCommitTransform={updateObjectTransform}
-            onDeleteObject={deleteObject}
-            onToggleLockObject={toggleLockObject}
-            onCompleteStroke={handleCompleteStroke}
+      {/* Freeform Skia canvas stage with outside-touch deselection + 2-finger zoom & pan */}
+      <GestureDetector gesture={pageViewportGesture}>
+        <View
+          collapsable={false}
+          style={styles.stage}
+          onLayout={(e) => {
+            const { y, width, height } = e.nativeEvent.layout;
+            setStageBounds({ y, width, height });
+            stageWidthSV.set(width);
+            stageHeightSV.set(height);
+          }}
+        >
+          {/* Touching outside the page canvas immediately clears any active element selection */}
+          <Pressable
+            accessibilityLabel="Canvas backdrop"
+            style={StyleSheet.absoluteFill}
+            onPressIn={() => {
+              if (editingTextObjectId) {
+                setEditingTextObjectId(null);
+                Keyboard.dismiss();
+              }
+              if (selectedObjectId) {
+                selectObject(null);
+              }
+            }}
           />
-        </Animated.View>
-      </View>
+
+          <Animated.View style={stageAnimatedStyle}>
+            <InteractiveCanvas
+              page={activePage}
+              width={canvasWidth}
+              height={canvasHeight}
+              imagesByAssetId={imagesByAssetId}
+              selectedObjectId={selectedObjectId}
+              editingTextObjectId={editingTextObjectId}
+              isDrawingMode={isDrawingMode}
+              drawTool={drawTool}
+              isEraserActive={isEraserActive}
+              eraserMode={eraserMode}
+              drawColor={drawColor}
+              drawStrokeWidth={drawStrokeWidth}
+              remoteLiveStrokes={remoteLiveStrokes}
+              gesturesEnabled={!textModalOpen && activeToolSheet === 'none'}
+              onSelectObject={selectObject}
+              onDoubleTapObject={openEditForObject}
+              onStartEditingText={handleStartEditingText}
+              onChangeInlineText={handleChangeInlineText}
+              onFinishEditingText={handleFinishEditingText}
+              onCommitTransform={updateObjectTransform}
+              onDeleteObject={deleteObject}
+              onToggleLockObject={toggleLockObject}
+              onStrokeStart={handleStrokeStart}
+              onStrokeProgress={handleStrokeProgress}
+              onCompleteStroke={handleCompleteStroke}
+              onEraseStart={handleEraseStart}
+              onEraseMove={handleEraseAtPoint}
+              onEraseEnd={handleEraseEnd}
+            />
+          </Animated.View>
+        </View>
+      </GestureDetector>
 
       {/* Contextual toolbar (hidden while keyboard is open to keep focus on text formatting) */}
       {selectedObject && !isDrawingMode && !isKeyboardOpen ? (
@@ -760,13 +1136,31 @@ export default function JournalPageEditorScreen() {
       {/* Bottom dock OR Drawing toolbar (hidden when keyboard is open) */}
       {!isKeyboardOpen ? (
         isDrawingMode ? (
-          <DrawToolbar
-            drawColor={drawColor}
-            drawStrokeWidth={drawStrokeWidth}
+          <DrawingToolbar
+            activeTool={drawTool}
+            isEraserActive={isEraserActive}
+            eraserMode={eraserMode}
+            color={drawColor}
+            customColors={customColors}
+            strokeWidth={drawStrokeWidth}
             canUndo={past.length > 0}
-            onSelectColor={setDrawColor}
-            onSelectStrokeWidth={setDrawStrokeWidth}
-            onUndo={undo}
+            canRedo={future.length > 0}
+            hasDrawings={activePage.objects.some((o) => o.objectType === 'drawing')}
+            onSelectTool={(tool) => {
+              setIsEraserActive(false);
+              setDrawTool(tool);
+            }}
+            onSelectEraser={() => setIsEraserActive(true)}
+            onChangeEraserMode={setEraserMode}
+            onSelectColor={(hex) => {
+              setIsEraserActive(false);
+              setDrawColor(hex);
+            }}
+            onAddCustomColor={handleAddCustomColor}
+            onSelectWidth={setDrawStrokeWidth}
+            onUndo={handleDrawingUndo}
+            onRedo={redo}
+            onClearDrawings={handleClearDrawings}
             onDone={exitDrawMode}
           />
         ) : (
@@ -1188,6 +1582,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     alignItems: 'center',
     paddingHorizontal: 12,
+    overflow: 'hidden',
   },
   keyboardToolbarOverlay: {
     position: 'absolute',

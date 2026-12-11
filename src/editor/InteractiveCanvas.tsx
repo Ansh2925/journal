@@ -1,23 +1,36 @@
 import { SkImage, Transforms3d } from '@shopify/react-native-skia';
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { StyleSheet, View } from 'react-native';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  GestureResponderEvent,
+  Platform,
+  PointerEvent,
+  StyleSheet,
+  View,
+} from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import {
   runOnJS,
   useDerivedValue,
   useSharedValue,
 } from 'react-native-reanimated';
-import { LiveTextBoxOverride, SkiaPageCanvas } from '@/canvas/SkiaPageCanvas';
+import {
+  LiveTextBoxOverride,
+  RemoteLiveStroke,
+  SkiaPageCanvas,
+} from '@/canvas/SkiaPageCanvas';
 import { hitTestPageObjects } from '@/canvas/skiaHelpers';
 import { OBJECT_SIZE_LIMITS } from '@/document/constants';
 import {
   Dimensions,
   DrawingPoint,
+  DrawingToolType,
+  EraserMode,
   JournalPage,
   PageObject,
   PageObjectType,
   Position,
 } from '@/document/types';
+import { pointsToSmoothSvgPath } from '@/drawing/strokeSmoothing';
 import { InlineTextEditor } from './InlineTextEditor';
 import { SelectionOverlay } from './SelectionOverlay';
 
@@ -41,8 +54,12 @@ interface InteractiveCanvasProps {
   selectedObjectId: string | null;
   editingTextObjectId: string | null;
   isDrawingMode: boolean;
+  drawTool?: DrawingToolType;
+  isEraserActive?: boolean;
+  eraserMode?: EraserMode;
   drawColor: string;
   drawStrokeWidth: number;
+  remoteLiveStrokes?: RemoteLiveStroke[];
   gesturesEnabled: boolean;
   onSelectObject: (objectId: string | null) => void;
   onDoubleTapObject: (object: PageObject) => void;
@@ -55,7 +72,13 @@ interface InteractiveCanvasProps {
   ) => void;
   onDeleteObject: (objectId: string) => void;
   onToggleLockObject: (objectId: string) => void;
-  onCompleteStroke: (points: DrawingPoint[]) => void;
+  onStrokeStart?: (strokeId: string, point: DrawingPoint) => void;
+  onStrokeProgress?: (strokeId: string, points: DrawingPoint[]) => void;
+  onCompleteStroke: (points: DrawingPoint[], strokeId?: string) => void;
+  onEraseStart?: (logicalX: number, logicalY: number) => void;
+  onEraseMove?: (logicalX: number, logicalY: number) => void;
+  onEraseEnd?: () => void;
+  onPointerDrawingActiveChange?: (active: boolean) => void;
 }
 
 const EDGE_MARGIN_LOGICAL = 24;
@@ -68,8 +91,12 @@ export function InteractiveCanvas({
   selectedObjectId,
   editingTextObjectId,
   isDrawingMode,
+  drawTool = 'ballpoint',
+  isEraserActive = false,
+  eraserMode: _eraserMode = 'stroke',
   drawColor,
   drawStrokeWidth,
+  remoteLiveStrokes,
   gesturesEnabled,
   onSelectObject,
   onDoubleTapObject,
@@ -79,7 +106,13 @@ export function InteractiveCanvas({
   onCommitTransform,
   onDeleteObject,
   onToggleLockObject,
+  onStrokeStart,
+  onStrokeProgress,
   onCompleteStroke,
+  onEraseStart,
+  onEraseMove,
+  onEraseEnd,
+  onPointerDrawingActiveChange,
 }: InteractiveCanvasProps) {
   const scale = Math.min(
     width / page.dimensions.width,
@@ -129,9 +162,23 @@ export function InteractiveCanvas({
   const lastTapId = useSharedValue<string | null>(null);
   const lastTapTime = useSharedValue(0);
 
-  // Drawing stroke UI-thread state
+  // Drawing stroke UI-thread state & requestAnimationFrame input buffer
   const liveStrokeSvgPath = useSharedValue('');
-  const activeStrokePoints = useSharedValue<DrawingPoint[]>([]);
+  const activeInputSourceRef = useRef<'pointer' | 'responder' | null>(null);
+  const activePointerIdRef = useRef<number | null>(null);
+  const activeStrokeIdRef = useRef<string | null>(null);
+  const pointerPointsRef = useRef<DrawingPoint[]>([]);
+  const rafHandleRef = useRef<number | null>(null);
+  const latestErasePointRef = useRef<{ x: number; y: number } | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (rafHandleRef.current !== null) {
+        cancelAnimationFrame(rafHandleRef.current);
+        rafHandleRef.current = null;
+      }
+    };
+  }, []);
 
   useEffect(() => {
     selectedIdSV.set(selectedObjectId);
@@ -241,25 +288,35 @@ export function InteractiveCanvas({
 
       const now = Date.now();
       const wasAlreadySelected = selectedObjectId === hit.id;
+      const isEditableTextOrNote =
+        !hit.locked &&
+        (hit.objectType === 'text' ||
+          hit.objectType === 'sticky_note' ||
+          (hit.objectType === 'decorative' &&
+            hit.content.variant === 'ribbon_banner'));
       const isDoubleTap =
-        lastTapId.get() === hit.id && now - lastTapTime.get() < 350;
+        lastTapId.get() === hit.id && now - lastTapTime.get() < 260;
 
-      lastTapId.set(hit.id);
-      lastTapTime.set(now);
-      onSelectObject(hit.id);
-
-      if (hit.objectType === 'text' && !hit.locked) {
-        if (wasAlreadySelected || isDoubleTap) {
-          lastTapId.set(null);
+      if (isDoubleTap && isEditableTextOrNote) {
+        lastTapId.set(null);
+        onSelectObject(hit.id);
+        if (hit.objectType === 'text') {
           onStartEditingText(hit);
+        } else {
+          onDoubleTapObject(hit);
         }
         return;
       }
 
-      if (isDoubleTap) {
+      if (wasAlreadySelected) {
         lastTapId.set(null);
-        onDoubleTapObject(hit);
+        onSelectObject(null);
+        return;
       }
+
+      lastTapId.set(hit.id);
+      lastTapTime.set(now);
+      onSelectObject(hit.id);
     },
     [
       editingTextObjectId,
@@ -427,10 +484,10 @@ export function InteractiveCanvas({
   const pinchGesture = Gesture.Pinch()
     .enabled(
       gesturesEnabled &&
-        !isDrawingMode &&
-        !isEditing &&
-        Boolean(selectedObjectId) &&
-        !selectedObject?.locked
+      !isDrawingMode &&
+      !isEditing &&
+      Boolean(selectedObjectId) &&
+      !selectedObject?.locked
     )
     .onStart(() => {
       isInteracting.set(true);
@@ -484,10 +541,10 @@ export function InteractiveCanvas({
   const twoFingerRotateGesture = Gesture.Rotation()
     .enabled(
       gesturesEnabled &&
-        !isDrawingMode &&
-        !isEditing &&
-        Boolean(selectedObjectId) &&
-        !selectedObject?.locked
+      !isDrawingMode &&
+      !isEditing &&
+      Boolean(selectedObjectId) &&
+      !selectedObject?.locked
     )
     .onStart(() => {
       isInteracting.set(true);
@@ -509,46 +566,284 @@ export function InteractiveCanvas({
       isInteracting.set(false);
     });
 
-  // Freehand drawing gesture when Draw mode is active
-  const drawPanGesture = Gesture.Pan()
-    .enabled(gesturesEnabled && isDrawingMode)
-    .minDistance(0)
-    .maxPointers(1)
-    .onBegin((e) => {
-      const lx = Math.max(0, Math.min(page.dimensions.width, e.x / scale));
-      const ly = Math.max(0, Math.min(page.dimensions.height, e.y / scale));
-      activeStrokePoints.set([{ x: lx, y: ly }]);
-      liveStrokeSvgPath.set(`M ${e.x.toFixed(1)} ${e.y.toFixed(1)}`);
-    })
-    .onUpdate((e) => {
-      const lx = Math.max(0, Math.min(page.dimensions.width, e.x / scale));
-      const ly = Math.max(0, Math.min(page.dimensions.height, e.y / scale));
-      const pts = activeStrokePoints.get();
-      const last = pts[pts.length - 1];
-      if (last) {
-        const dist = Math.hypot(lx - last.x, ly - last.y);
-        if (dist < 3) return;
-      }
-      activeStrokePoints.set([...pts, { x: lx, y: ly }]);
-      liveStrokeSvgPath.set(
-        `${liveStrokeSvgPath.get()} L ${e.x.toFixed(1)} ${e.y.toFixed(1)}`
-      );
-    })
-    .onEnd(() => {
-      const pts = activeStrokePoints.get();
-      activeStrokePoints.set([]);
-      liveStrokeSvgPath.set('');
-      if (pts.length >= 2) {
-        runOnJS(onCompleteStroke)(pts);
-      }
-    });
+  // Unified logical coordinate + pressure normalization for Pointer Events & Touch Responder
+  const toLogicalPoint = useCallback(
+    (rawX: number, rawY: number, rawPressure?: number): DrawingPoint => {
+      const safeScale = Math.max(0.01, scale);
+      const lx = Math.max(0, Math.min(page.dimensions.width, rawX / safeScale));
+      const ly = Math.max(0, Math.min(page.dimensions.height, rawY / safeScale));
+      const pressure =
+        typeof rawPressure === 'number' && rawPressure > 0 ? rawPressure : 0.5;
+      return {
+        x: lx,
+        y: ly,
+        pressure: Math.max(0.05, Math.min(1, pressure)),
+      };
+    },
+    [page.dimensions.height, page.dimensions.width, scale]
+  );
 
-  const composedGesture = isDrawingMode
-    ? drawPanGesture
-    : Gesture.Race(
-        Gesture.Simultaneous(pinchGesture, twoFingerRotateGesture),
-        Gesture.Exclusive(dragObjectGesture, singleTap)
+  const extractLogicalPoint = useCallback(
+    (e: PointerEvent): DrawingPoint => {
+      const ne = e.nativeEvent as unknown as {
+        offsetX?: number;
+        offsetY?: number;
+        locationX?: number;
+        locationY?: number;
+        pressure?: number;
+      };
+      const px =
+        typeof ne.offsetX === 'number' && !Number.isNaN(ne.offsetX)
+          ? ne.offsetX
+          : ne.locationX ?? 0;
+      const py =
+        typeof ne.offsetY === 'number' && !Number.isNaN(ne.offsetY)
+          ? ne.offsetY
+          : ne.locationY ?? 0;
+      return toLogicalPoint(px, py, ne.pressure);
+    },
+    [toLogicalPoint]
+  );
+
+  const flushStrokeFrame = useCallback(() => {
+    rafHandleRef.current = null;
+    if (isEraserActive) {
+      const erasePt = latestErasePointRef.current;
+      if (erasePt && onEraseMove) {
+        onEraseMove(erasePt.x, erasePt.y);
+      }
+      return;
+    }
+
+    const pts = pointerPointsRef.current;
+    if (pts.length === 0) return;
+    liveStrokeSvgPath.set(pointsToSmoothSvgPath(pts, scale, scale));
+    if (activeStrokeIdRef.current && onStrokeProgress) {
+      onStrokeProgress(activeStrokeIdRef.current, pts);
+    }
+  }, [isEraserActive, liveStrokeSvgPath, onEraseMove, onStrokeProgress, scale]);
+
+  const scheduleFrameFlush = useCallback(() => {
+    if (rafHandleRef.current !== null) return;
+    rafHandleRef.current = requestAnimationFrame(flushStrokeFrame);
+  }, [flushStrokeFrame]);
+
+  const beginInputStroke = useCallback(
+    (source: 'pointer' | 'responder', inputId: number, pt: DrawingPoint) => {
+      if (!isDrawingMode || !gesturesEnabled) return;
+      if (activePointerIdRef.current !== null) return;
+
+      activeInputSourceRef.current = source;
+      activePointerIdRef.current = inputId;
+      onPointerDrawingActiveChange?.(true);
+
+      if (isEraserActive) {
+        latestErasePointRef.current = { x: pt.x, y: pt.y };
+        onEraseStart?.(pt.x, pt.y);
+        return;
+      }
+
+      const strokeId = `stroke_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+      activeStrokeIdRef.current = strokeId;
+      pointerPointsRef.current = [pt];
+      liveStrokeSvgPath.set(pointsToSmoothSvgPath([pt], scale, scale));
+      onStrokeStart?.(strokeId, pt);
+    },
+    [
+      gesturesEnabled,
+      isDrawingMode,
+      isEraserActive,
+      liveStrokeSvgPath,
+      onEraseStart,
+      onPointerDrawingActiveChange,
+      onStrokeStart,
+      scale,
+    ]
+  );
+
+  const moveInputStroke = useCallback(
+    (source: 'pointer' | 'responder', inputId: number, pt: DrawingPoint) => {
+      if (!isDrawingMode || !gesturesEnabled) return;
+      if (
+        activeInputSourceRef.current !== source ||
+        activePointerIdRef.current !== inputId
+      ) {
+        return;
+      }
+
+      if (isEraserActive) {
+        latestErasePointRef.current = { x: pt.x, y: pt.y };
+        scheduleFrameFlush();
+        return;
+      }
+
+      const pts = pointerPointsRef.current;
+      const last = pts[pts.length - 1];
+      if (last && Math.hypot(pt.x - last.x, pt.y - last.y) < 1.8) {
+        return;
+      }
+      pts.push(pt);
+      scheduleFrameFlush();
+    },
+    [gesturesEnabled, isDrawingMode, isEraserActive, scheduleFrameFlush]
+  );
+
+  const endInputStroke = useCallback(
+    (
+      source: 'pointer' | 'responder',
+      inputId: number,
+      isCancelled: boolean
+    ) => {
+      if (
+        activeInputSourceRef.current !== source ||
+        activePointerIdRef.current !== inputId
+      ) {
+        return;
+      }
+
+      if (rafHandleRef.current !== null) {
+        cancelAnimationFrame(rafHandleRef.current);
+        rafHandleRef.current = null;
+      }
+
+      activeInputSourceRef.current = null;
+      activePointerIdRef.current = null;
+      onPointerDrawingActiveChange?.(false);
+
+      if (isEraserActive) {
+        latestErasePointRef.current = null;
+        onEraseEnd?.();
+        return;
+      }
+
+      const pts = pointerPointsRef.current;
+      const strokeId = activeStrokeIdRef.current ?? undefined;
+      pointerPointsRef.current = [];
+      activeStrokeIdRef.current = null;
+      liveStrokeSvgPath.set('');
+
+      if (isCancelled || pts.length === 0) return;
+
+      const finalPts =
+        pts.length === 1
+          ? [pts[0], { ...pts[0], x: pts[0].x + 0.6, y: pts[0].y + 0.6 }]
+          : pts;
+      onCompleteStroke(finalPts, strokeId);
+    },
+    [
+      isEraserActive,
+      liveStrokeSvgPath,
+      onCompleteStroke,
+      onEraseEnd,
+      onPointerDrawingActiveChange,
+    ]
+  );
+
+  // W3C Pointer Events (Web & Pointer-enabled hosts: mouse, touch, stylus)
+  const handlePointerDown = useCallback(
+    (e: PointerEvent) => {
+      beginInputStroke(
+        'pointer',
+        e.nativeEvent.pointerId ?? 1,
+        extractLogicalPoint(e)
       );
+    },
+    [beginInputStroke, extractLogicalPoint]
+  );
+
+  const handlePointerMove = useCallback(
+    (e: PointerEvent) => {
+      moveInputStroke(
+        'pointer',
+        e.nativeEvent.pointerId ?? 1,
+        extractLogicalPoint(e)
+      );
+    },
+    [extractLogicalPoint, moveInputStroke]
+  );
+
+  const finishOrCancelPointer = useCallback(
+    (e: PointerEvent, isCancelled: boolean) => {
+      endInputStroke('pointer', e.nativeEvent.pointerId ?? 1, isCancelled);
+    },
+    [endInputStroke]
+  );
+
+  // React Native Touch Responder (Android & iOS single-finger drawing; yields to 2-finger zoom/pan)
+  const blockScrollResponder = useCallback(
+    (e: GestureResponderEvent) => {
+      if (!isDrawingMode || !gesturesEnabled) return false;
+      const touches = e.nativeEvent.touches;
+      return !Array.isArray(touches) || touches.length <= 1;
+    },
+    [gesturesEnabled, isDrawingMode]
+  );
+
+  const handleResponderGrant = useCallback(
+    (e: GestureResponderEvent) => {
+      const ne = e.nativeEvent;
+      if (Array.isArray(ne.touches) && ne.touches.length >= 2) {
+        if (activeInputSourceRef.current === 'responder' && activePointerIdRef.current !== null) {
+          endInputStroke('responder', activePointerIdRef.current, true);
+        }
+        return;
+      }
+      const touchId = typeof ne.identifier === 'number' ? ne.identifier : 1;
+      beginInputStroke(
+        'responder',
+        touchId,
+        toLogicalPoint(ne.locationX, ne.locationY, ne.force)
+      );
+    },
+    [beginInputStroke, endInputStroke, toLogicalPoint]
+  );
+
+  const handleResponderMove = useCallback(
+    (e: GestureResponderEvent) => {
+      const ne = e.nativeEvent;
+      if (Array.isArray(ne.touches) && ne.touches.length >= 2) {
+        if (activeInputSourceRef.current === 'responder' && activePointerIdRef.current !== null) {
+          endInputStroke('responder', activePointerIdRef.current, true);
+        }
+        return;
+      }
+      const activeId = activePointerIdRef.current;
+      const tracked =
+        activeId !== null && Array.isArray(ne.touches) && ne.touches.length > 0
+          ? ne.touches.find((t) => t.identifier === activeId) ?? ne
+          : ne;
+      const touchId =
+        typeof tracked.identifier === 'number' ? tracked.identifier : 1;
+      moveInputStroke(
+        'responder',
+        touchId,
+        toLogicalPoint(tracked.locationX, tracked.locationY, tracked.force)
+      );
+    },
+    [endInputStroke, moveInputStroke, toLogicalPoint]
+  );
+
+  const finishOrCancelResponder = useCallback(
+    (e: GestureResponderEvent, isCancelled: boolean) => {
+      const ne = e.nativeEvent;
+      const activeId = activePointerIdRef.current;
+      const tracked =
+        activeId !== null &&
+          Array.isArray(ne.changedTouches) &&
+          ne.changedTouches.length > 0
+          ? ne.changedTouches.find((t) => t.identifier === activeId) ?? ne
+          : ne;
+      const touchId =
+        typeof tracked.identifier === 'number' ? tracked.identifier : 1;
+      endInputStroke('responder', touchId, isCancelled);
+    },
+    [endInputStroke]
+  );
+
+  const composedGesture = Gesture.Race(
+    Gesture.Simultaneous(pinchGesture, twoFingerRotateGesture),
+    Gesture.Exclusive(dragObjectGesture, singleTap)
+  );
 
   return (
     <View style={[styles.wrapper, { width, height }]}>
@@ -563,12 +858,37 @@ export function InteractiveCanvas({
             editingTextObjectId={editingTextObjectId}
             liveTextBoxOverride={liveTextBoxOverride}
             activeLiveTransform={selectedObject ? activeLiveTransform : undefined}
-            liveStrokeSvgPath={isDrawingMode ? liveStrokeSvgPath : undefined}
+            liveStrokeSvgPath={isDrawingMode && !isEraserActive ? liveStrokeSvgPath : undefined}
             liveStrokeColor={drawColor}
             liveStrokeWidth={drawStrokeWidth}
+            liveStrokeTool={drawTool}
+            remoteLiveStrokes={remoteLiveStrokes}
           />
         </View>
       </GestureDetector>
+
+      {isDrawingMode && gesturesEnabled ? (
+        <View
+          pointerEvents="box-only"
+          style={[
+            StyleSheet.absoluteFill,
+            Platform.OS === 'web'
+              ? ({ touchAction: 'none', userSelect: 'none', cursor: 'crosshair' } as object)
+              : null,
+          ]}
+          onStartShouldSetResponder={blockScrollResponder}
+          onMoveShouldSetResponder={blockScrollResponder}
+          onResponderTerminationRequest={() => false}
+          onResponderGrant={handleResponderGrant}
+          onResponderMove={handleResponderMove}
+          onResponderRelease={(e) => finishOrCancelResponder(e, false)}
+          onResponderTerminate={(e) => finishOrCancelResponder(e, true)}
+          onPointerDown={handlePointerDown}
+          onPointerMove={handlePointerMove}
+          onPointerUp={(e) => finishOrCancelPointer(e, false)}
+          onPointerCancel={(e) => finishOrCancelPointer(e, true)}
+        />
+      ) : null}
 
       <SelectionOverlay
         visible={!isDrawingMode && Boolean(selectedObject)}

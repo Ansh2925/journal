@@ -7,7 +7,9 @@ import {
   DecorativeObject,
   DecorativeVariant,
   DrawingObject,
+  DrawingPoint,
   DrawingStroke,
+  DrawingToolType,
   Journal,
   JournalPage,
   PageObject,
@@ -219,10 +221,16 @@ export function createDrawingObject(
     width: number;
     height: number;
     strokes: DrawingStroke[];
+    tool?: DrawingToolType;
+    color?: string;
+    strokeWidth?: number;
+    opacity?: number;
+    userId?: string;
   }
 ): DrawingObject {
   const safeWidth = Math.max(40, params.width);
   const safeHeight = Math.max(40, params.height);
+  const primaryStroke = params.strokes[0];
   return {
     id: generateId('drw'),
     objectType: 'drawing',
@@ -234,18 +242,32 @@ export function createDrawingObject(
     content: {
       baseWidth: safeWidth,
       baseHeight: safeHeight,
+      tool: params.tool ?? primaryStroke?.tool ?? 'ballpoint',
+      color: params.color ?? primaryStroke?.color ?? '#1F1F1F',
+      strokeWidth: params.strokeWidth ?? primaryStroke?.strokeWidth ?? 6,
+      opacity: params.opacity ?? primaryStroke?.opacity ?? 1,
+      userId: params.userId ?? 'local_user',
+      createdAt: Date.now(),
       strokes: params.strokes,
     },
   };
 }
 
+export interface StrokeCreationMeta {
+  strokeId?: string;
+  tool?: DrawingToolType;
+  opacity?: number;
+  userId?: string;
+}
+
 export function createDrawingFromLogicalStroke(
   layerOrder: number,
-  logicalPoints: { x: number; y: number }[],
+  logicalPoints: DrawingPoint[],
   color: string,
-  strokeWidth: number
+  strokeWidth: number,
+  meta?: StrokeCreationMeta
 ): DrawingObject {
-  const pad = Math.max(16, strokeWidth * 1.5);
+  const pad = Math.max(16, strokeWidth * 2);
   let minX = Infinity;
   let minY = Infinity;
   let maxX = -Infinity;
@@ -265,9 +287,10 @@ export function createDrawingFromLogicalStroke(
 
   const width = Math.max(40, maxX - minX);
   const height = Math.max(40, maxY - minY);
-  const localPoints = logicalPoints.map((pt) => ({
+  const localPoints: DrawingPoint[] = logicalPoints.map((pt) => ({
     x: pt.x - minX,
     y: pt.y - minY,
+    pressure: pt.pressure,
   }));
 
   return createDrawingObject(layerOrder, {
@@ -275,34 +298,59 @@ export function createDrawingFromLogicalStroke(
     centerY: minY + height / 2,
     width,
     height,
-    strokes: [{ points: localPoints, color, strokeWidth }],
+    tool: meta?.tool,
+    color,
+    strokeWidth,
+    opacity: meta?.opacity,
+    userId: meta?.userId,
+    strokes: [
+      {
+        id: meta?.strokeId ?? generateId('str'),
+        tool: meta?.tool,
+        points: localPoints,
+        color,
+        strokeWidth,
+        opacity: meta?.opacity,
+      },
+    ],
   });
 }
 
 export function appendLogicalStrokeToDrawing(
   existing: DrawingObject,
-  logicalPoints: { x: number; y: number }[],
+  logicalPoints: DrawingPoint[],
   color: string,
-  strokeWidth: number
+  strokeWidth: number,
+  meta?: StrokeCreationMeta
 ): DrawingObject {
-  const pad = Math.max(16, strokeWidth * 1.5);
+  const pad = Math.max(16, strokeWidth * 2);
   const oldLeft = existing.position.x - existing.dimensions.width / 2;
   const oldTop = existing.position.y - existing.dimensions.height / 2;
   const sx = existing.dimensions.width / Math.max(1, existing.content.baseWidth);
   const sy = existing.dimensions.height / Math.max(1, existing.content.baseHeight);
 
   // Convert existing strokes back into logical page space
-  const existingLogicalStrokes = existing.content.strokes.map((stroke) => ({
-    ...stroke,
-    points: stroke.points.map((pt) => ({
-      x: oldLeft + pt.x * sx,
-      y: oldTop + pt.y * sy,
-    })),
-  }));
+  const existingLogicalStrokes: DrawingStroke[] = existing.content.strokes.map(
+    (stroke) => ({
+      ...stroke,
+      points: stroke.points.map((pt) => ({
+        x: oldLeft + pt.x * sx,
+        y: oldTop + pt.y * sy,
+        pressure: pt.pressure,
+      })),
+    })
+  );
 
-  const allStrokes = [
+  const allStrokes: DrawingStroke[] = [
     ...existingLogicalStrokes,
-    { points: logicalPoints, color, strokeWidth },
+    {
+      id: meta?.strokeId ?? generateId('str'),
+      tool: meta?.tool,
+      points: logicalPoints,
+      color,
+      strokeWidth,
+      opacity: meta?.opacity,
+    },
   ];
 
   let minX = oldLeft;
@@ -326,6 +374,7 @@ export function appendLogicalStrokeToDrawing(
     dimensions: { width, height },
     rotation: 0,
     content: {
+      ...existing.content,
       baseWidth: width,
       baseHeight: height,
       strokes: allStrokes.map((stroke) => ({
@@ -333,6 +382,7 @@ export function appendLogicalStrokeToDrawing(
         points: stroke.points.map((pt) => ({
           x: pt.x - minX,
           y: pt.y - minY,
+          pressure: pt.pressure,
         })),
       })),
     },

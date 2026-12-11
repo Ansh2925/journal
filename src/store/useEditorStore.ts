@@ -65,6 +65,8 @@ interface EditorState {
     objectId: string,
     updater: (obj: PageObject) => PageObject
   ) => void;
+  replaceObjectsSilent: (objects: PageObject[]) => void;
+  replaceObjectsWithHistory: (objects: PageObject[]) => void;
   updateObjectTransform: (
     objectId: string,
     transform: { position: Position; dimensions: Dimensions; rotation: number }
@@ -230,6 +232,34 @@ export const useEditorStore = create<EditorState>((set, get) => {
           void savePageDraft(latest);
         }
       }, 800);
+    },
+
+    replaceObjectsSilent: (objects) => {
+      const current = get().activePage;
+      if (!current) return;
+      const updatedPage: JournalPage = {
+        ...current,
+        objects: normalizeLayerOrder(objects),
+        updatedAt: Date.now(),
+      };
+      set({
+        activePage: updatedPage,
+        isDirty: true,
+        saveStatus: 'idle',
+      });
+      clearDraftTimer();
+      draftTimer = setTimeout(() => {
+        const latest = get().activePage;
+        if (latest && get().isDirty) {
+          void savePageDraft(latest);
+        }
+      }, 800);
+    },
+
+    replaceObjectsWithHistory: (objects) => {
+      const current = get().activePage;
+      if (!current) return;
+      commitMutation({ ...current, objects }, null);
     },
 
     updateObjectTransform: (objectId, transform) => {

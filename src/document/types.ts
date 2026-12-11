@@ -124,20 +124,40 @@ export interface StickyNoteObjectContent {
   style: StickyNoteStyle;
 }
 
+export type DrawingToolType =
+  | 'ballpoint'
+  | 'pencil'
+  | 'fountain'
+  | 'brush'
+  | 'highlighter'
+  | 'marker';
+
+export type EraserMode = 'stroke' | 'pixel';
+
 export interface DrawingPoint {
   x: number;
   y: number;
+  pressure?: number;
 }
 
 export interface DrawingStroke {
+  id?: string;
+  tool?: DrawingToolType;
   points: DrawingPoint[];
   color: string;
   strokeWidth: number;
+  opacity?: number;
 }
 
 export interface DrawingObjectContent {
   baseWidth: number;
   baseHeight: number;
+  tool?: DrawingToolType;
+  color?: string;
+  strokeWidth?: number;
+  opacity?: number;
+  userId?: string;
+  createdAt?: number;
   strokes: DrawingStroke[];
 }
 

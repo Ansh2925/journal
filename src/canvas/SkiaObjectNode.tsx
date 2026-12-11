@@ -19,10 +19,9 @@ import {
   TEXT_BOX_PAD_Y,
 } from '@/document/textLayout';
 import { PageObject } from '@/document/types';
-import {
-  buildSkiaParagraph,
-  buildSmoothStrokePath,
-} from './skiaHelpers';
+import { buildPressureSegmentedPaths } from '@/drawing/strokeSmoothing';
+import { getDrawingToolConfig } from '@/drawing/tools';
+import { buildSkiaParagraph } from './skiaHelpers';
 
 interface SkiaObjectNodeProps {
   object: PageObject;
@@ -317,23 +316,35 @@ function renderDrawingContent(
 ) {
   const sx = w / Math.max(1, object.content.baseWidth);
   const sy = h / Math.max(1, object.content.baseHeight);
-  const avgScale = (sx + sy) / 2;
 
   return (
     <Group transform={[{ translateX: -w / 2 }, { translateY: -h / 2 }]}>
       {object.content.strokes.map((stroke, idx) => {
-        const path = buildSmoothStrokePath(stroke.points, sx, sy);
-        return (
+        const tool = stroke.tool ?? object.content.tool ?? 'ballpoint';
+        const cfg = getDrawingToolConfig(tool);
+        const strokeOpacity =
+          stroke.opacity ?? object.content.opacity ?? cfg.opacity;
+        const segments = buildPressureSegmentedPaths(
+          stroke.points,
+          tool,
+          stroke.strokeWidth,
+          sx,
+          sy
+        );
+
+        return segments.map((seg, segIdx) => (
           <Path
-            key={`${object.id}-s-${idx}`}
-            path={path}
+            key={`${object.id}-s-${idx}-${segIdx}`}
+            path={seg.d}
             color={stroke.color}
             style="stroke"
-            strokeWidth={Math.max(1.5, stroke.strokeWidth * avgScale)}
-            strokeCap="round"
+            strokeWidth={seg.strokeWidth}
+            strokeCap={cfg.cap}
             strokeJoin="round"
+            opacity={strokeOpacity}
+            blendMode={cfg.blendMode}
           />
-        );
+        ));
       })}
     </Group>
   );
