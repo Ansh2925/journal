@@ -168,18 +168,58 @@ export async function deleteJournal(journalId: string): Promise<void> {
   await db.runAsync('DELETE FROM journals WHERE id = ?', journalId);
 }
 
-export async function getUserProfile(): Promise<UserProfile> {
+export async function getUserProfile(preferredUserId?: string): Promise<UserProfile> {
   const db = await getDatabase();
-  const row = await db.getFirstAsync<UserProfileRow>(
-    'SELECT id, display_name, avatar_color FROM user_profile WHERE id = ?',
-    DEFAULT_PROFILE.id
+  if (preferredUserId) {
+    const exact = await db.getFirstAsync<UserProfileRow>(
+      'SELECT id, display_name, avatar_color FROM user_profile WHERE id = ?',
+      preferredUserId
+    );
+    if (exact) {
+      return {
+        id: exact.id,
+        displayName: exact.display_name,
+        avatarColor: exact.avatar_color,
+      };
+    }
+  }
+
+  const activeAuthRow = await db.getFirstAsync<{
+    id: string;
+    full_name: string;
+    avatar_color: string;
+  }>(
+    `SELECT u.id, u.full_name, u.avatar_color
+     FROM auth_sessions s
+     JOIN auth_users u ON u.id = s.user_id
+     ORDER BY s.created_at DESC
+     LIMIT 1`
   );
-  if (!row) return DEFAULT_PROFILE;
-  return {
-    id: row.id,
-    displayName: row.display_name,
-    avatarColor: row.avatar_color,
-  };
+
+  const row = await db.getFirstAsync<UserProfileRow>(
+    activeAuthRow
+      ? 'SELECT id, display_name, avatar_color FROM user_profile WHERE id = ?'
+      : 'SELECT id, display_name, avatar_color FROM user_profile ORDER BY updated_at DESC LIMIT 1',
+    ...(activeAuthRow ? [activeAuthRow.id] : [])
+  );
+
+  if (row) {
+    return {
+      id: row.id,
+      displayName: row.display_name,
+      avatarColor: row.avatar_color,
+    };
+  }
+
+  if (activeAuthRow) {
+    return {
+      id: activeAuthRow.id,
+      displayName: activeAuthRow.full_name,
+      avatarColor: activeAuthRow.avatar_color,
+    };
+  }
+
+  return DEFAULT_PROFILE;
 }
 
 export async function saveUserProfile(profile: UserProfile): Promise<void> {

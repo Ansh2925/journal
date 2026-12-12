@@ -4,6 +4,7 @@ import React, { useCallback, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
   FlatList,
+  Image,
   Pressable,
   StyleSheet,
   Text,
@@ -279,7 +280,11 @@ export default function HomeLibraryScreen() {
         <View style={styles.header}>
           <View style={styles.brandRow}>
             <View style={styles.logoMark}>
-              <Ionicons name="journal-outline" size={18} color="#8E6751" />
+              <Image
+                source={require('../../assets/images/everpage-logo.png')}
+                style={styles.logoImage}
+                resizeMode="cover"
+              />
             </View>
             <View>
               <Text style={styles.headerTitle}>
@@ -382,11 +387,32 @@ export default function HomeLibraryScreen() {
             />
           ) : (
             <SettingsProfileSection
-              profile={userProfile}
+              key={`${authUser.id}-${userProfile.displayName}`}
+              profile={{
+                ...userProfile,
+                displayName:
+                  userProfile.id === authUser.id
+                    ? userProfile.displayName
+                    : authUser.fullName,
+              }}
               userEmail={authUser.email}
               journalCount={accessibleJournals.length}
               assetCount={assets.length}
-              onSaveProfile={updateProfile}
+              onSaveProfile={async (nextProfile) => {
+                await updateProfile({ ...nextProfile, id: authUser.id });
+                useAuthStore.setState((state) =>
+                  state.user
+                    ? {
+                        user: {
+                          ...state.user,
+                          fullName:
+                            nextProfile.displayName.trim() ||
+                            state.user.fullName,
+                        },
+                      }
+                    : state
+                );
+              }}
               onOpenAssetLibrary={() => router.push('/assets')}
               onCreateJournal={handleCreateNew}
               onSignOut={async () => {
@@ -470,14 +496,19 @@ const styles = StyleSheet.create({
     gap: 10,
   },
   logoMark: {
-    width: 36,
-    height: 36,
-    borderRadius: 12,
-    backgroundColor: '#F5ECE5',
+    width: 38,
+    height: 38,
+    borderRadius: 11,
+    backgroundColor: '#F5B2C5',
     borderWidth: 1,
-    borderColor: '#E7D8CD',
+    borderColor: '#E7A2B6',
+    overflow: 'hidden',
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  logoImage: {
+    width: 38,
+    height: 38,
   },
   headerTitle: {
     fontSize: 22,

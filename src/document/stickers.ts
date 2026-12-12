@@ -216,6 +216,7 @@ const COLLECTION_SEEDS: CollectionSeed[] = [
       { id: 'love-letter', name: 'Love Letter' },
       { id: 'sparkle-hearts', name: 'Twin Hearts' },
       { id: 'wax-heart-seal', name: 'Wax Seal' },
+      { id: 'love-ballons', name: 'Love Ballons' }
     ],
   },
   {

@@ -1,6 +1,6 @@
 import { Ionicons } from '@expo/vector-icons';
 import React from 'react';
-import { StyleSheet, Text, View } from 'react-native';
+import { Image, StyleSheet, Text, View } from 'react-native';
 import Animated, {
   Extrapolation,
   interpolate,
@@ -97,8 +97,13 @@ export function JournalCover({
           {/* Raised Cream Bookplate */}
           <View style={styles.nameplate}>
             <View style={styles.nameplateInnerBorder}>
+              <Image
+                source={require('../../../assets/images/everpage-logo.png')}
+                style={styles.coverLogoBadge}
+                resizeMode="cover"
+              />
               <Text style={styles.plateEyebrow}>PRIVATE EDITION</Text>
-              <Text style={styles.plateTitle}>My Diary</Text>
+              <Text style={styles.plateTitle}>Everpage</Text>
               <View style={styles.plateDivider} />
               <Ionicons
                 name="heart-outline"
@@ -230,6 +235,12 @@ const styles = StyleSheet.create({
     backgroundColor: AUTH_PALETTE.pastelPink,
     borderRadius: 1,
     marginVertical: 2,
+  },
+  coverLogoBadge: {
+    width: 44,
+    height: 44,
+    borderRadius: 12,
+    marginBottom: 4,
   },
   coverFooterNote: {
     fontSize: 9.5,

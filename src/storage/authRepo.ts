@@ -294,6 +294,21 @@ export async function resetLocalUserPassword(params: {
   );
 }
 
+export async function updateAuthUserDisplayName(
+  userId: string,
+  displayName: string
+): Promise<void> {
+  const db = await getDatabase();
+  const clean = displayName.trim();
+  if (!clean) return;
+  await db.runAsync(
+    'UPDATE auth_users SET full_name = ?, updated_at = ? WHERE id = ?',
+    clean,
+    Date.now(),
+    userId
+  );
+}
+
 export async function clearActiveSession(): Promise<void> {
   const db = await getDatabase();
   await db.runAsync('DELETE FROM auth_sessions');

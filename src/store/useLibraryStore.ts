@@ -26,6 +26,7 @@ import {
   saveJournal,
   saveUserProfile,
 } from '@/storage/journalRepo';
+import { updateAuthUserDisplayName } from '@/storage/authRepo';
 import { deletePage, listPagesByJournal, savePage } from '@/storage/pageRepo';
 
 const INITIAL_PROFILE: UserProfile = {
@@ -86,10 +87,15 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
   loadLibrary: async () => {
     set({ isLoading: true, error: null });
     try {
+      const currentProfile = get().userProfile;
+      const preferredId =
+        currentProfile.id && currentProfile.id !== 'local-user'
+          ? currentProfile.id
+          : undefined;
       const [journals, assets, userProfile] = await Promise.all([
         listJournals(),
         listLocalAssets(),
-        getUserProfile(),
+        getUserProfile(preferredId),
       ]);
       set({
         journals,
@@ -113,6 +119,7 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
       displayName: profile.displayName.trim() || INITIAL_PROFILE.displayName,
     };
     await saveUserProfile(clean);
+    await updateAuthUserDisplayName(clean.id, clean.displayName);
 
     // Keep owned journals' ownerName synced in state and SQLite
     const owned = get().journals.filter(

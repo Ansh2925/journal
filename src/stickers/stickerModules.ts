@@ -92,6 +92,7 @@ export const STICKER_IMAGE_MODULES: Record<string, ImageSourcePropType> = {
   'butterfly-meadow': require('../../assets/stickers/tulip/tulip-pink.png'),
   'cherry-blossom': require('../../assets/stickers/roses/rose-blush.png'),
   'amber-candle': require('../../assets/stickers/festival/lantern-glow.png'),
+  'love-ballons': require('../../assets/stickers/love/love_ballons.png'),
 };
 
 export function getStickerImageSource(stickerId: string): ImageSourcePropType | undefined {

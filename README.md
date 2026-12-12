@@ -318,3 +318,4 @@ export interface PageDocument {
 5. **Gesture Handler vs. Reanimated Thread Synchronization**
    - *Risk:* Updating Zustand on every gesture frame causes JS bridge stutter.
    - *Mitigation:* Update Reanimated `SharedValue`s on the UI thread during active gestures and commit final transforms to Zustand once on gesture end.
+ 
