@@ -1,5 +1,5 @@
 import { Ionicons } from '@expo/vector-icons';
-import { router, useFocusEffect } from 'expo-router';
+import { Redirect, router, useFocusEffect } from 'expo-router';
 import React, { useCallback, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
@@ -30,6 +30,7 @@ import {
   filterJournals,
   getAccessibleJournals,
 } from '@/library/journalFilters';
+import { useAuthStore } from '@/store/useAuthStore';
 import { useLibraryStore } from '@/store/useLibraryStore';
 import { DIARY_THEME } from '@/theme/diaryTheme';
 
@@ -41,6 +42,10 @@ type GridCellItem =
 export default function HomeLibraryScreen() {
   const { width: windowWidth } = useWindowDimensions();
   const insets = useSafeAreaInsets();
+
+  const authUser = useAuthStore((state) => state.user);
+  const isAuthHydrated = useAuthStore((state) => state.isHydrated);
+  const signOut = useAuthStore((state) => state.signOut);
 
   const journals = useLibraryStore((state) => state.journals);
   const assets = useLibraryStore((state) => state.assets);
@@ -69,8 +74,10 @@ export default function HomeLibraryScreen() {
 
   useFocusEffect(
     useCallback(() => {
-      void loadLibrary();
-    }, [loadLibrary])
+      if (authUser) {
+        void loadLibrary();
+      }
+    }, [authUser, loadLibrary])
   );
 
   // Responsive grid columns: 2 mobile, 3 tablet, 4 desktop
@@ -140,6 +147,14 @@ export default function HomeLibraryScreen() {
   }, [effectiveTabId, filteredJournals, numColumns, searchQuery]);
 
   const bottomNavReserve = 66 + Math.max(8, insets.bottom);
+
+  if (!isAuthHydrated) {
+    return <View style={{ flex: 1, backgroundColor: '#FFF9F2' }} />;
+  }
+
+  if (!authUser) {
+    return <Redirect href="/auth" />;
+  }
 
   const renderJournalsDashboard = () => {
     if (!initialized && isLoading) {
@@ -368,11 +383,16 @@ export default function HomeLibraryScreen() {
           ) : (
             <SettingsProfileSection
               profile={userProfile}
+              userEmail={authUser.email}
               journalCount={accessibleJournals.length}
               assetCount={assets.length}
               onSaveProfile={updateProfile}
               onOpenAssetLibrary={() => router.push('/assets')}
               onCreateJournal={handleCreateNew}
+              onSignOut={async () => {
+                setActiveNavTab('journals');
+                await signOut();
+              }}
             />
           )}
         </View>

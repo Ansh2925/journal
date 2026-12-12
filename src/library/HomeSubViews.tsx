@@ -127,20 +127,24 @@ export function SharedJournalsSection({
 
 interface SettingsProfileSectionProps {
   profile: UserProfile;
+  userEmail?: string;
   journalCount: number;
   assetCount: number;
   onSaveProfile: (profile: UserProfile) => Promise<void>;
   onOpenAssetLibrary: () => void;
   onCreateJournal: () => void;
+  onSignOut: () => Promise<void>;
 }
 
 export function SettingsProfileSection({
   profile,
+  userEmail,
   journalCount,
   assetCount,
   onSaveProfile,
   onOpenAssetLibrary,
   onCreateJournal,
+  onSignOut,
 }: SettingsProfileSectionProps) {
   const [nameInput, setNameInput] = useState(profile.displayName);
   const [savedFlag, setSavedFlag] = useState(false);
@@ -152,6 +156,12 @@ export function SettingsProfileSection({
     >
       <Text style={styles.sectionTitle}>Diary Profile</Text>
       <View style={styles.card}>
+        {userEmail ? (
+          <View style={styles.statRow}>
+            <Text style={styles.statLabel}>Account Email</Text>
+            <Text style={styles.statVal}>{userEmail}</Text>
+          </View>
+        ) : null}
         <View style={styles.profileRow}>
           <View style={[styles.avatar, { backgroundColor: profile.avatarColor }]}>
             <Text style={styles.avatarText}>
@@ -212,6 +222,16 @@ export function SettingsProfileSection({
         <Ionicons name="add-circle-outline" size={20} color="#B58E76" />
         <Text style={styles.linkText}>Create New Journal</Text>
         <Ionicons name="chevron-forward" size={18} color={DIARY_THEME.inkMuted} />
+      </Pressable>
+
+      <Pressable
+        onPress={() => void onSignOut()}
+        style={styles.logoutCard}
+        accessibilityRole="button"
+        accessibilityLabel="Log out"
+      >
+        <Ionicons name="log-out-outline" size={20} color={DIARY_THEME.accentDanger} />
+        <Text style={styles.logoutText}>Log Out</Text>
       </Pressable>
     </ScrollView>
   );
@@ -366,5 +386,22 @@ const styles = StyleSheet.create({
     fontSize: 14,
     fontWeight: '600',
     color: DIARY_THEME.inkPrimary,
+  },
+  logoutCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    backgroundColor: '#FFF5F5',
+    borderRadius: 14,
+    padding: 14,
+    borderWidth: 1,
+    borderColor: '#F3D2D2',
+    marginTop: 6,
+  },
+  logoutText: {
+    fontSize: 14,
+    fontWeight: '700',
+    color: DIARY_THEME.accentDanger,
   },
 });

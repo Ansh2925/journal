@@ -30,6 +30,31 @@ async function initializeSchema(db: SQLite.SQLiteDatabase): Promise<void> {
       updated_at INTEGER NOT NULL
     );
 
+    CREATE TABLE IF NOT EXISTS auth_users (
+      id TEXT PRIMARY KEY NOT NULL,
+      full_name TEXT NOT NULL,
+      email TEXT NOT NULL UNIQUE,
+      password_hash TEXT NOT NULL,
+      password_salt TEXT NOT NULL,
+      provider TEXT NOT NULL DEFAULT 'email',
+      provider_subject TEXT,
+      avatar_color TEXT NOT NULL,
+      created_at INTEGER NOT NULL,
+      updated_at INTEGER NOT NULL
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_auth_users_email
+      ON auth_users (email);
+
+    CREATE TABLE IF NOT EXISTS auth_sessions (
+      id TEXT PRIMARY KEY NOT NULL,
+      user_id TEXT NOT NULL,
+      token TEXT NOT NULL,
+      expires_at INTEGER NOT NULL,
+      created_at INTEGER NOT NULL,
+      FOREIGN KEY (user_id) REFERENCES auth_users(id) ON DELETE CASCADE
+    );
+
     CREATE TABLE IF NOT EXISTS pages (
       id TEXT PRIMARY KEY NOT NULL,
       journal_id TEXT NOT NULL,
