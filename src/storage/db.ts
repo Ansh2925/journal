@@ -18,7 +18,15 @@ async function initializeSchema(db: SQLite.SQLiteDatabase): Promise<void> {
       accent_color TEXT NOT NULL,
       default_background_json TEXT NOT NULL,
       page_ids_json TEXT NOT NULL,
+      metadata_json TEXT,
       created_at INTEGER NOT NULL,
+      updated_at INTEGER NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS user_profile (
+      id TEXT PRIMARY KEY NOT NULL,
+      display_name TEXT NOT NULL,
+      avatar_color TEXT NOT NULL,
       updated_at INTEGER NOT NULL
     );
 
@@ -56,6 +64,14 @@ async function initializeSchema(db: SQLite.SQLiteDatabase): Promise<void> {
     CREATE INDEX IF NOT EXISTS idx_local_assets_journal
       ON local_assets (journal_id);
   `);
+
+  const journalColumns = await db.getAllAsync<{ name: string }>(
+    'PRAGMA table_info(journals)'
+  );
+  const hasMetadata = journalColumns.some((col) => col.name === 'metadata_json');
+  if (!hasMetadata) {
+    await db.execAsync('ALTER TABLE journals ADD COLUMN metadata_json TEXT;');
+  }
 }
 
 export async function getDatabase(): Promise<SQLite.SQLiteDatabase> {

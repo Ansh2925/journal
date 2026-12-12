@@ -13,7 +13,12 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { COVER_PRESETS, PAPER_BACKGROUNDS } from '@/document/constants';
 import { PAGE_TEMPLATES } from '@/document/templates';
-import { CoverStyle, Journal, PaperBackground } from '@/document/types';
+import {
+  CoverStyle,
+  Journal,
+  JournalTypeLabel,
+  PaperBackground,
+} from '@/document/types';
 import { useLibraryStore } from '@/store/useLibraryStore';
 import { DIARY_THEME, getTextColorForBackground } from '@/theme/diaryTheme';
 
@@ -22,6 +27,14 @@ const COVER_STYLES: { id: CoverStyle; label: string }[] = [
   { id: 'pastel', label: 'Pastel' },
   { id: 'leather', label: 'Leather' },
   { id: 'kraft', label: 'Kraft' },
+];
+
+const JOURNAL_TYPES: JournalTypeLabel[] = [
+  'Personal Diary',
+  'Planner',
+  'Travel Memories',
+  'Scrapbook',
+  'Project Journal',
 ];
 
 export default function JournalCoverSettingsScreen() {
@@ -54,6 +67,9 @@ function JournalCoverSettingsForm({
 
   const [title, setTitle] = useState(existingJournal?.title ?? '');
   const [subtitle, setSubtitle] = useState(existingJournal?.subtitle ?? '');
+  const [journalType, setJournalType] = useState<JournalTypeLabel>(
+    existingJournal?.journalType ?? 'Personal Diary'
+  );
   const [coverStyle, setCoverStyle] = useState<CoverStyle>(
     existingJournal?.coverStyle ?? COVER_PRESETS[0].coverStyle
   );
@@ -82,6 +98,7 @@ function JournalCoverSettingsForm({
           ...existingJournal,
           title: title.trim() || 'Untitled Journal',
           subtitle: subtitle.trim() || undefined,
+          journalType,
           coverStyle,
           coverColor,
           accentColor,
@@ -92,6 +109,7 @@ function JournalCoverSettingsForm({
         const { journal } = await createNewJournal({
           title: title.trim() || 'My Quiet Diary',
           subtitle: subtitle.trim() || undefined,
+          journalType,
           coverStyle,
           coverColor,
           accentColor,
@@ -238,6 +256,34 @@ function JournalCoverSettingsForm({
               );
             })}
           </View>
+        </View>
+
+        {/* Journal type */}
+        <View style={styles.section}>
+          <Text style={styles.sectionLabel}>Journal Type</Text>
+          <ScrollView horizontal showsHorizontalScrollIndicator={false}>
+            <View style={styles.pillRow}>
+              {JOURNAL_TYPES.map((typeLabel) => {
+                const active = journalType === typeLabel;
+                return (
+                  <Pressable
+                    key={typeLabel}
+                    onPress={() => setJournalType(typeLabel)}
+                    style={[styles.choicePill, active && styles.choicePillActive]}
+                  >
+                    <Text
+                      style={[
+                        styles.choicePillText,
+                        active && styles.choicePillTextActive,
+                      ]}
+                    >
+                      {typeLabel}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+          </ScrollView>
         </View>
 
         {/* Cover material style */}

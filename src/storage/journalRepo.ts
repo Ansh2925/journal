@@ -1,5 +1,15 @@
 import { PAPER_BACKGROUNDS } from '@/document/constants';
-import { CoverStyle, Journal, PaperBackground } from '@/document/types';
+import { DEFAULT_OWNER_PERMISSIONS } from '@/document/factories';
+import {
+  CoverStyle,
+  Journal,
+  JournalCollaborator,
+  JournalPermissions,
+  JournalTypeLabel,
+  JournalUserRef,
+  PaperBackground,
+  UserProfile,
+} from '@/document/types';
 import { deleteAssetsForJournal } from './assetManager';
 import { getDatabase } from './db';
 
@@ -12,11 +22,36 @@ interface JournalRow {
   accent_color: string;
   default_background_json: string;
   page_ids_json: string;
+  metadata_json: string | null;
   created_at: number;
   updated_at: number;
 }
 
-function safeParseJson<T>(raw: string, fallback: T): T {
+interface JournalMetadataBlob {
+  journalType?: JournalTypeLabel;
+  coverImageUri?: string;
+  ownerId?: string;
+  ownerName?: string;
+  isSharedWithMe?: boolean;
+  sharedBy?: JournalUserRef;
+  collaborators?: JournalCollaborator[];
+  permissions?: JournalPermissions;
+}
+
+interface UserProfileRow {
+  id: string;
+  display_name: string;
+  avatar_color: string;
+}
+
+const DEFAULT_PROFILE: UserProfile = {
+  id: 'local-user',
+  displayName: 'Journal Owner',
+  avatarColor: '#F0A3BF',
+};
+
+function safeParseJson<T>(raw: string | null | undefined, fallback: T): T {
+  if (!raw) return fallback;
   try {
     return JSON.parse(raw) as T;
   } catch {
@@ -25,21 +60,57 @@ function safeParseJson<T>(raw: string, fallback: T): T {
 }
 
 function rowToJournal(row: JournalRow): Journal {
+  const meta = safeParseJson<JournalMetadataBlob>(row.metadata_json, {});
+  const isShared = Boolean(meta.isSharedWithMe);
+
   return {
     id: row.id,
     title: row.title,
     subtitle: row.subtitle ?? undefined,
+    journalType: meta.journalType ?? 'Personal Diary',
     coverStyle: row.cover_style as CoverStyle,
     coverColor: row.cover_color,
     accentColor: row.accent_color,
+    coverImageUri: meta.coverImageUri,
     defaultBackground: safeParseJson<PaperBackground>(
       row.default_background_json,
       PAPER_BACKGROUNDS[0]
     ),
     pageIds: safeParseJson<string[]>(row.page_ids_json, []),
+    ownerId: meta.ownerId ?? 'local-user',
+    ownerName: meta.ownerName ?? DEFAULT_PROFILE.displayName,
+    isSharedWithMe: isShared,
+    sharedBy: meta.sharedBy,
+    collaborators: meta.collaborators ?? [],
+    permissions:
+      meta.permissions ??
+      (isShared
+        ? {
+            canEdit: true,
+            canRename: false,
+            canChangeCover: false,
+            canManageSharing: false,
+            canDuplicate: false,
+            canDelete: false,
+          }
+        : DEFAULT_OWNER_PERMISSIONS),
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };
+}
+
+function serializeMetadata(journal: Journal): string {
+  const meta: JournalMetadataBlob = {
+    journalType: journal.journalType,
+    coverImageUri: journal.coverImageUri,
+    ownerId: journal.ownerId ?? 'local-user',
+    ownerName: journal.ownerName ?? DEFAULT_PROFILE.displayName,
+    isSharedWithMe: Boolean(journal.isSharedWithMe),
+    sharedBy: journal.sharedBy,
+    collaborators: journal.collaborators ?? [],
+    permissions: journal.permissions,
+  };
+  return JSON.stringify(meta);
 }
 
 export async function listJournals(): Promise<Journal[]> {
@@ -61,11 +132,12 @@ export async function getJournalById(journalId: string): Promise<Journal | null>
 
 export async function saveJournal(journal: Journal): Promise<void> {
   const db = await getDatabase();
+  const metadataJson = serializeMetadata(journal);
   await db.runAsync(
     `INSERT INTO journals (
       id, title, subtitle, cover_style, cover_color, accent_color,
-      default_background_json, page_ids_json, created_at, updated_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      default_background_json, page_ids_json, metadata_json, created_at, updated_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT(id) DO UPDATE SET
       title = excluded.title,
       subtitle = excluded.subtitle,
@@ -74,6 +146,7 @@ export async function saveJournal(journal: Journal): Promise<void> {
       accent_color = excluded.accent_color,
       default_background_json = excluded.default_background_json,
       page_ids_json = excluded.page_ids_json,
+      metadata_json = excluded.metadata_json,
       updated_at = excluded.updated_at`,
     journal.id,
     journal.title,
@@ -83,6 +156,7 @@ export async function saveJournal(journal: Journal): Promise<void> {
     journal.accentColor,
     JSON.stringify(journal.defaultBackground),
     JSON.stringify(journal.pageIds),
+    metadataJson,
     journal.createdAt,
     journal.updatedAt
   );
@@ -92,4 +166,34 @@ export async function deleteJournal(journalId: string): Promise<void> {
   await deleteAssetsForJournal(journalId);
   const db = await getDatabase();
   await db.runAsync('DELETE FROM journals WHERE id = ?', journalId);
+}
+
+export async function getUserProfile(): Promise<UserProfile> {
+  const db = await getDatabase();
+  const row = await db.getFirstAsync<UserProfileRow>(
+    'SELECT id, display_name, avatar_color FROM user_profile WHERE id = ?',
+    DEFAULT_PROFILE.id
+  );
+  if (!row) return DEFAULT_PROFILE;
+  return {
+    id: row.id,
+    displayName: row.display_name,
+    avatarColor: row.avatar_color,
+  };
+}
+
+export async function saveUserProfile(profile: UserProfile): Promise<void> {
+  const db = await getDatabase();
+  await db.runAsync(
+    `INSERT INTO user_profile (id, display_name, avatar_color, updated_at)
+     VALUES (?, ?, ?, ?)
+     ON CONFLICT(id) DO UPDATE SET
+       display_name = excluded.display_name,
+       avatar_color = excluded.avatar_color,
+       updated_at = excluded.updated_at`,
+    profile.id,
+    profile.displayName.trim() || DEFAULT_PROFILE.displayName,
+    profile.avatarColor,
+    Date.now()
+  );
 }

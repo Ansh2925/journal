@@ -50,15 +50,56 @@ export interface PaperBackground {
   themeAssetId?: string;
 }
 
+export type JournalTypeLabel =
+  | 'Personal Diary'
+  | 'Planner'
+  | 'Travel Memories'
+  | 'Scrapbook'
+  | 'Project Journal';
+
+export interface JournalUserRef {
+  id: string;
+  name: string;
+  avatarColor?: string;
+}
+
+export interface JournalCollaborator extends JournalUserRef {
+  role: 'editor' | 'viewer';
+  addedAt?: number;
+}
+
+export interface JournalPermissions {
+  canEdit: boolean;
+  canRename: boolean;
+  canChangeCover: boolean;
+  canManageSharing: boolean;
+  canDuplicate: boolean;
+  canDelete: boolean;
+}
+
+export interface UserProfile {
+  id: string;
+  displayName: string;
+  avatarColor: string;
+}
+
 export interface Journal {
   id: string;
   title: string;
   subtitle?: string;
+  journalType?: JournalTypeLabel;
   coverStyle: CoverStyle;
   coverColor: string;
   accentColor: string;
+  coverImageUri?: string;
   defaultBackground: PaperBackground;
   pageIds: string[];
+  ownerId?: string;
+  ownerName?: string;
+  isSharedWithMe?: boolean;
+  sharedBy?: JournalUserRef;
+  collaborators?: JournalCollaborator[];
+  permissions?: JournalPermissions;
   createdAt: number;
   updatedAt: number;
 }

@@ -3,8 +3,16 @@ import {
   createJournal,
   CreateJournalInput,
   createJournalPage,
+  DEFAULT_OWNER_PERMISSIONS,
+  generateId,
 } from '@/document/factories';
-import { Journal, JournalPage, LocalAsset } from '@/document/types';
+import {
+  Journal,
+  JournalCollaborator,
+  JournalPage,
+  LocalAsset,
+  UserProfile,
+} from '@/document/types';
 import {
   deleteLocalAsset,
   importLocalImageAsset,
@@ -13,25 +21,42 @@ import {
 import {
   deleteJournal,
   getJournalById,
+  getUserProfile,
   listJournals,
   saveJournal,
+  saveUserProfile,
 } from '@/storage/journalRepo';
 import { deletePage, listPagesByJournal, savePage } from '@/storage/pageRepo';
+
+const INITIAL_PROFILE: UserProfile = {
+  id: 'local-user',
+  displayName: 'Journal Owner',
+  avatarColor: '#F0A3BF',
+};
 
 interface LibraryState {
   journals: Journal[];
   pagesByJournal: Record<string, JournalPage[]>;
   assets: LocalAsset[];
+  userProfile: UserProfile;
   isLoading: boolean;
   initialized: boolean;
   error: string | null;
 
   loadLibrary: () => Promise<void>;
+  updateProfile: (profile: UserProfile) => Promise<void>;
   refreshJournal: (journalId: string) => Promise<Journal | null>;
   createNewJournal: (
     input: CreateJournalInput & { initialTemplateId?: string }
   ) => Promise<{ journal: Journal; firstPage: JournalPage }>;
   updateJournalSettings: (journal: Journal) => Promise<void>;
+  renameJournal: (journalId: string, title: string) => Promise<void>;
+  duplicateJournal: (journalId: string) => Promise<Journal | null>;
+  updateJournalCollaborators: (
+    journalId: string,
+    collaborators: JournalCollaborator[]
+  ) => Promise<void>;
+  leaveSharedJournal: (journalId: string) => Promise<void>;
   removeJournal: (journalId: string) => Promise<void>;
 
   loadJournalPages: (journalId: string) => Promise<JournalPage[]>;
@@ -53,6 +78,7 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
   journals: [],
   pagesByJournal: {},
   assets: [],
+  userProfile: INITIAL_PROFILE,
   isLoading: false,
   initialized: false,
   error: null,
@@ -60,11 +86,18 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
   loadLibrary: async () => {
     set({ isLoading: true, error: null });
     try {
-      const [journals, assets] = await Promise.all([
+      const [journals, assets, userProfile] = await Promise.all([
         listJournals(),
         listLocalAssets(),
+        getUserProfile(),
       ]);
-      set({ journals, assets, isLoading: false, initialized: true });
+      set({
+        journals,
+        assets,
+        userProfile,
+        isLoading: false,
+        initialized: true,
+      });
     } catch (err) {
       set({
         isLoading: false,
@@ -72,6 +105,28 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
         error: err instanceof Error ? err.message : 'Failed to load journals',
       });
     }
+  },
+
+  updateProfile: async (profile: UserProfile) => {
+    const clean: UserProfile = {
+      ...profile,
+      displayName: profile.displayName.trim() || INITIAL_PROFILE.displayName,
+    };
+    await saveUserProfile(clean);
+
+    // Keep owned journals' ownerName synced in state and SQLite
+    const owned = get().journals.filter(
+      (j) => !j.isSharedWithMe && (j.ownerId ?? clean.id) === clean.id
+    );
+    const updatedJournals = get().journals.map((j) =>
+      !j.isSharedWithMe && (j.ownerId ?? clean.id) === clean.id
+        ? { ...j, ownerName: clean.displayName }
+        : j
+    );
+    for (const journal of owned) {
+      await saveJournal({ ...journal, ownerName: clean.displayName });
+    }
+    set({ userProfile: clean, journals: updatedJournals });
   },
 
   refreshJournal: async (journalId: string) => {
@@ -88,7 +143,12 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
   },
 
   createNewJournal: async (input) => {
-    const journal = createJournal(input);
+    const profile = get().userProfile;
+    const journal = createJournal({
+      ...input,
+      ownerId: input.ownerId ?? profile.id,
+      ownerName: input.ownerName ?? profile.displayName,
+    });
     const firstPage = createJournalPage({
       journalId: journal.id,
       orderIndex: 0,
@@ -123,7 +183,118 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
     }));
   },
 
+  renameJournal: async (journalId: string, title: string) => {
+    const target = get().journals.find((j) => j.id === journalId);
+    if (!target || target.isSharedWithMe || target.permissions?.canRename === false) {
+      return;
+    }
+    const cleanTitle = title.trim();
+    if (!cleanTitle) return;
+    const updated: Journal = {
+      ...target,
+      title: cleanTitle,
+      updatedAt: Date.now(),
+    };
+    await saveJournal(updated);
+    set((state) => ({
+      journals: state.journals.map((j) => (j.id === journalId ? updated : j)),
+    }));
+  },
+
+  duplicateJournal: async (journalId: string) => {
+    const source = get().journals.find((j) => j.id === journalId);
+    if (!source || source.isSharedWithMe || source.permissions?.canDuplicate === false) {
+      return null;
+    }
+
+    const sourcePages =
+      get().pagesByJournal[journalId] ?? (await listPagesByJournal(journalId));
+    const profile = get().userProfile;
+    const now = Date.now();
+    const clonedJournalId = generateId('jrn');
+
+    const clonedPages: JournalPage[] = sourcePages.map((pg, idx) => ({
+      ...pg,
+      id: generateId('page'),
+      journalId: clonedJournalId,
+      orderIndex: idx,
+      createdAt: now,
+      updatedAt: now,
+    }));
+
+    const clonedJournal: Journal = {
+      ...source,
+      id: clonedJournalId,
+      title: `${source.title} (Copy)`,
+      pageIds: clonedPages.map((p) => p.id),
+      ownerId: profile.id,
+      ownerName: profile.displayName,
+      isSharedWithMe: false,
+      sharedBy: undefined,
+      collaborators: [],
+      permissions: DEFAULT_OWNER_PERMISSIONS,
+      createdAt: now,
+      updatedAt: now,
+    };
+
+    await saveJournal(clonedJournal);
+    for (const page of clonedPages) {
+      await savePage(page);
+    }
+
+    set((state) => ({
+      journals: [clonedJournal, ...state.journals],
+      pagesByJournal: {
+        ...state.pagesByJournal,
+        [clonedJournalId]: clonedPages,
+      },
+    }));
+
+    return clonedJournal;
+  },
+
+  updateJournalCollaborators: async (
+    journalId: string,
+    collaborators: JournalCollaborator[]
+  ) => {
+    const target = get().journals.find((j) => j.id === journalId);
+    if (
+      !target ||
+      target.isSharedWithMe ||
+      target.permissions?.canManageSharing === false
+    ) {
+      return;
+    }
+    const updated: Journal = {
+      ...target,
+      collaborators,
+      updatedAt: Date.now(),
+    };
+    await saveJournal(updated);
+    set((state) => ({
+      journals: state.journals.map((j) => (j.id === journalId ? updated : j)),
+    }));
+  },
+
+  leaveSharedJournal: async (journalId: string) => {
+    const target = get().journals.find((j) => j.id === journalId);
+    if (!target || !target.isSharedWithMe) return;
+    await deleteJournal(journalId);
+    set((state) => {
+      const nextPages = { ...state.pagesByJournal };
+      delete nextPages[journalId];
+      return {
+        journals: state.journals.filter((j) => j.id !== journalId),
+        pagesByJournal: nextPages,
+      };
+    });
+  },
+
   removeJournal: async (journalId: string) => {
+    const target = get().journals.find((j) => j.id === journalId);
+    if (target && (target.isSharedWithMe || target.permissions?.canDelete === false)) {
+      return;
+    }
     await deleteJournal(journalId);
     set((state) => {
       const nextPages = { ...state.pagesByJournal };
@@ -148,7 +319,8 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
   },
 
   createPageInJournal: async (journalId: string, templateId?: string) => {
-    const existing = get().pagesByJournal[journalId] ?? (await listPagesByJournal(journalId));
+    const existing =
+      get().pagesByJournal[journalId] ?? (await listPagesByJournal(journalId));
     const journal = get().journals.find((j) => j.id === journalId);
     const newPage = createJournalPage({
       journalId,
@@ -160,6 +332,14 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
     await savePage(newPage);
     const updatedPages = [...existing, newPage];
 
+    if (journal) {
+      await saveJournal({
+        ...journal,
+        pageIds: updatedPages.map((p) => p.id),
+        updatedAt: newPage.updatedAt,
+      });
+    }
+
     set((state) => ({
       pagesByJournal: {
         ...state.pagesByJournal,
@@ -167,7 +347,11 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
       },
       journals: state.journals.map((j) =>
         j.id === journalId
-          ? { ...j, pageIds: updatedPages.map((p) => p.id), updatedAt: newPage.updatedAt }
+          ? {
+              ...j,
+              pageIds: updatedPages.map((p) => p.id),
+              updatedAt: newPage.updatedAt,
+            }
           : j
       ),
     }));

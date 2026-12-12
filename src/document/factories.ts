@@ -11,7 +11,11 @@ import {
   DrawingStroke,
   DrawingToolType,
   Journal,
+  JournalCollaborator,
   JournalPage,
+  JournalPermissions,
+  JournalTypeLabel,
+  JournalUserRef,
   PageObject,
   PageType,
   PaperBackground,
@@ -36,13 +40,30 @@ export function formatIsoDate(timestamp: number = Date.now()): string {
   return `${year}-${month}-${day}`;
 }
 
+export const DEFAULT_OWNER_PERMISSIONS: JournalPermissions = {
+  canEdit: true,
+  canRename: true,
+  canChangeCover: true,
+  canManageSharing: true,
+  canDuplicate: true,
+  canDelete: true,
+};
+
 export interface CreateJournalInput {
   title: string;
   subtitle?: string;
+  journalType?: JournalTypeLabel;
   coverStyle?: CoverStyle;
   coverColor?: string;
   accentColor?: string;
+  coverImageUri?: string;
   defaultBackground?: PaperBackground;
+  ownerId?: string;
+  ownerName?: string;
+  isSharedWithMe?: boolean;
+  sharedBy?: JournalUserRef;
+  collaborators?: JournalCollaborator[];
+  permissions?: JournalPermissions;
 }
 
 export function createJournal(input: CreateJournalInput): Journal {
@@ -53,11 +74,19 @@ export function createJournal(input: CreateJournalInput): Journal {
     id: generateId('jrn'),
     title: input.title.trim() || 'My Diary',
     subtitle: input.subtitle?.trim() || undefined,
+    journalType: input.journalType ?? 'Personal Diary',
     coverStyle: input.coverStyle ?? defaultPreset.coverStyle,
     coverColor: input.coverColor ?? defaultPreset.coverColor,
     accentColor: input.accentColor ?? defaultPreset.accentColor,
+    coverImageUri: input.coverImageUri,
     defaultBackground: input.defaultBackground ?? PAPER_BACKGROUNDS[0],
     pageIds: [],
+    ownerId: input.ownerId ?? 'local-user',
+    ownerName: input.ownerName ?? 'My Diary Profile',
+    isSharedWithMe: input.isSharedWithMe ?? false,
+    sharedBy: input.sharedBy,
+    collaborators: input.collaborators ?? [],
+    permissions: input.permissions ?? DEFAULT_OWNER_PERMISSIONS,
     createdAt: now,
     updatedAt: now,
   };

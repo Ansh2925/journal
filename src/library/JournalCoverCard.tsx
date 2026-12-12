@@ -1,138 +1,203 @@
 import { Ionicons } from '@expo/vector-icons';
 import React from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { Image, Pressable, StyleSheet, Text, View } from 'react-native';
 import { Journal } from '@/document/types';
 import { DIARY_THEME, getTextColorForBackground } from '@/theme/diaryTheme';
 
-interface JournalCoverCardProps {
+interface JournalCardProps {
   journal: Journal;
   onPress: () => void;
-  onPressSettings?: () => void;
+  onPressActions?: () => void;
 }
 
-function getCoverTextureLabel(style: Journal['coverStyle']): string {
-  switch (style) {
-    case 'linen':
-      return 'Linen Cloth';
-    case 'leather':
-      return 'Soft Leather';
-    case 'kraft':
-      return 'Vintage Kraft';
-    case 'pastel':
-    default:
-      return 'Pastel Hardcover';
-  }
-}
+const AVATAR_TONES = ['#F4B8CC', '#B8D4E8', '#C9DFBE', '#E9C9A2'];
 
-export function JournalCoverCard({
+export function JournalCard({
   journal,
   onPress,
-  onPressSettings,
-}: JournalCoverCardProps) {
+  onPressActions,
+}: JournalCardProps) {
   const titleColor = getTextColorForBackground(journal.coverColor);
   const pageCount = journal.pageIds.length;
-  const formattedDate = new Date(journal.updatedAt).toLocaleDateString(undefined, {
-    month: 'short',
-    day: 'numeric',
-  });
+  const collaborators = journal.collaborators ?? [];
+  const isShared = Boolean(journal.isSharedWithMe);
 
   return (
     <Pressable
       onPress={onPress}
-      style={({ pressed }) => [
-        styles.cardShadow,
-        pressed && styles.cardPressed,
-      ]}
+      accessibilityRole="button"
+      accessibilityLabel={`Open journal ${journal.title}`}
+      style={({ pressed }) => [styles.cardWrap, pressed && styles.cardPressed]}
     >
-      <View style={[styles.cover, { backgroundColor: journal.coverColor }]}>
-        {/* Left book spine */}
-        <View style={[styles.spine, { backgroundColor: journal.accentColor }]} />
+      <View style={styles.coverShadow}>
+        <View style={[styles.cover, { backgroundColor: journal.coverColor }]}>
+          {journal.coverImageUri ? (
+            <Image
+              source={{ uri: journal.coverImageUri }}
+              style={StyleSheet.absoluteFill}
+              resizeMode="cover"
+            />
+          ) : null}
 
-        {/* Subtle elastic bookmark ribbon */}
-        <View
-          style={[
-            styles.ribbon,
-            { backgroundColor: journal.accentColor },
-          ]}
-        />
+          {/* Tactile spine / binding styling based on cover style */}
+          {journal.coverStyle === 'linen' ? (
+            <View style={styles.spiralColumn} pointerEvents="none">
+              {[0, 1, 2, 3, 4, 5, 6, 7].map((ring) => (
+                <View
+                  key={ring}
+                  style={[styles.spiralRing, { borderColor: journal.accentColor }]}
+                />
+              ))}
+            </View>
+          ) : (
+            <View
+              style={[styles.spine, { backgroundColor: journal.accentColor }]}
+            />
+          )}
 
-        {/* Cover top row */}
-        <View style={styles.topRow}>
-          <View style={styles.styleBadge}>
-            <Text style={styles.styleBadgeText}>
-              {getCoverTextureLabel(journal.coverStyle)}
-            </Text>
+          {/* Top row: Shared / Private badge & Subtle cover emblem */}
+          <View style={styles.topRow}>
+            <View style={styles.statusPill}>
+              <Ionicons
+                name={
+                  isShared
+                    ? 'people-outline'
+                    : collaborators.length > 0
+                      ? 'people'
+                      : 'lock-closed-outline'
+                }
+                size={11}
+                color={DIARY_THEME.inkPrimary}
+              />
+              <Text numberOfLines={1} style={styles.statusText}>
+                {isShared
+                  ? journal.sharedBy?.name ?? 'Shared'
+                  : collaborators.length > 0
+                    ? `${collaborators.length + 1}`
+                    : 'Private'}
+              </Text>
+            </View>
           </View>
 
-          {onPressSettings ? (
-            <Pressable
-              hitSlop={10}
-              onPress={(e) => {
-                e.stopPropagation();
-                onPressSettings();
-              }}
-              style={styles.settingsButton}
-            >
-              <Ionicons name="ellipsis-horizontal" size={16} color={titleColor} />
-            </Pressable>
-          ) : null}
-        </View>
+          {/* Subtle center cover plate & ribbon clasp */}
+          <View style={styles.centerPlate}>
+            <View style={styles.coverTag}>
+              <Text numberOfLines={2} style={styles.coverTagTitle}>
+                {journal.title}
+              </Text>
+            </View>
+            {journal.coverStyle === 'pastel' ? (
+              <View
+                style={[styles.claspPill, { backgroundColor: journal.accentColor }]}
+              >
+                <View style={styles.claspSnap} />
+              </View>
+            ) : null}
+          </View>
 
-        {/* Center journal label plate */}
-        <View style={styles.labelPlate}>
-          <Text
-            numberOfLines={2}
-            style={[styles.title, { color: titleColor }]}
-          >
-            {journal.title}
-          </Text>
-          {journal.subtitle ? (
-            <Text
-              numberOfLines={1}
-              style={[styles.subtitle, { color: titleColor, opacity: 0.78 }]}
-            >
-              {journal.subtitle}
-            </Text>
-          ) : null}
-        </View>
+          {/* Bottom cover row: Collaborator avatars & three-dot/chevron action trigger */}
+          <View style={styles.bottomCoverRow}>
+            <View style={styles.avatarRow}>
+              {collaborators.slice(0, 3).map((person, index) => {
+                const initials = person.name.trim().slice(0, 1).toUpperCase() || '?';
+                return (
+                  <View
+                    key={person.id}
+                    style={[
+                      styles.avatarDot,
+                      {
+                        backgroundColor:
+                          person.avatarColor ??
+                          AVATAR_TONES[index % AVATAR_TONES.length],
+                        marginLeft: index === 0 ? 0 : -6,
+                      },
+                    ]}
+                  >
+                    <Text style={styles.avatarInitial}>{initials}</Text>
+                  </View>
+                );
+              })}
+              {collaborators.length > 3 ? (
+                <View style={[styles.avatarDot, styles.avatarMore]}>
+                  <Text style={styles.avatarInitial}>
+                    +{collaborators.length - 3}
+                  </Text>
+                </View>
+              ) : null}
+            </View>
 
-        {/* Bottom metadata */}
-        <View style={styles.bottomRow}>
-          <Text style={[styles.metaText, { color: titleColor, opacity: 0.8 }]}>
-            {pageCount} {pageCount === 1 ? 'page' : 'pages'}
-          </Text>
-          <Text style={[styles.metaText, { color: titleColor, opacity: 0.7 }]}>
-            {formattedDate}
-          </Text>
+            {onPressActions ? (
+              <Pressable
+                hitSlop={10}
+                accessibilityRole="button"
+                accessibilityLabel={`Actions for ${journal.title}`}
+                onPress={(e) => {
+                  e.stopPropagation();
+                  onPressActions();
+                }}
+                style={styles.actionCircleBtn}
+              >
+                <Ionicons name="ellipsis-horizontal" size={14} color={DIARY_THEME.inkPrimary} />
+              </Pressable>
+            ) : (
+              <View />
+            )}
+          </View>
+
+          {/* Subtle stitched frame border */}
+          <View
+            pointerEvents="none"
+            style={[
+              styles.innerStitch,
+              { borderColor: titleColor, opacity: 0.14 },
+            ]}
+          />
         </View>
+      </View>
+
+      {/* Journal title & type rendered cleanly below cover */}
+      <View style={styles.captionBlock}>
+        <Text numberOfLines={1} style={styles.belowTitle}>
+          {journal.title}
+        </Text>
+        <Text numberOfLines={1} style={styles.belowMeta}>
+          {journal.journalType ?? 'Personal Diary'} • {pageCount}{' '}
+          {pageCount === 1 ? 'page' : 'pages'}
+        </Text>
       </View>
     </Pressable>
   );
 }
 
+export { JournalCard as JournalCoverCard };
+
 const styles = StyleSheet.create({
-  cardShadow: {
+  cardWrap: {
     flex: 1,
-    borderRadius: 18,
-    shadowColor: DIARY_THEME.shadowColor,
-    shadowOpacity: 0.16,
-    shadowRadius: 12,
-    shadowOffset: { width: 0, height: 6 },
-    elevation: 5,
   },
   cardPressed: {
-    transform: [{ scale: 0.98 }],
-    opacity: 0.95,
+    transform: [{ scale: 0.975 }],
+    opacity: 0.94,
+  },
+  coverShadow: {
+    width: '100%',
+    aspectRatio: 0.72,
+    borderRadius: 16,
+    shadowColor: DIARY_THEME.shadowColor,
+    shadowOpacity: 0.14,
+    shadowRadius: 10,
+    shadowOffset: { width: 0, height: 5 },
+    elevation: 4,
   },
   cover: {
-    height: 224,
-    borderTopLeftRadius: 8,
-    borderBottomLeftRadius: 8,
-    borderTopRightRadius: 20,
-    borderBottomRightRadius: 20,
-    paddingLeft: 22,
-    paddingRight: 14,
-    paddingVertical: 14,
+    flex: 1,
+    borderTopLeftRadius: 6,
+    borderBottomLeftRadius: 6,
+    borderTopRightRadius: 16,
+    borderBottomRightRadius: 16,
+    paddingLeft: 18,
+    paddingRight: 10,
+    paddingVertical: 10,
     justifyContent: 'space-between',
     overflow: 'hidden',
     borderWidth: 1,
@@ -143,66 +208,146 @@ const styles = StyleSheet.create({
     left: 0,
     top: 0,
     bottom: 0,
-    width: 12,
-    opacity: 0.85,
-  },
-  ribbon: {
-    position: 'absolute',
-    right: 22,
-    top: 0,
-    width: 10,
-    height: 28,
-    borderBottomLeftRadius: 4,
-    borderBottomRightRadius: 4,
+    width: 11,
     opacity: 0.9,
+  },
+  spiralColumn: {
+    position: 'absolute',
+    left: 3,
+    top: 14,
+    bottom: 14,
+    justifyContent: 'space-between',
+  },
+  spiralRing: {
+    width: 11,
+    height: 6,
+    borderRadius: 3,
+    borderWidth: 1.5,
+    backgroundColor: '#FFFDF8',
   },
   topRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
   },
-  styleBadge: {
-    backgroundColor: 'rgba(255, 253, 248, 0.72)',
-    paddingHorizontal: 8,
+  statusPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    maxWidth: '88%',
+    backgroundColor: 'rgba(255, 253, 248, 0.82)',
+    paddingHorizontal: 7,
     paddingVertical: 3,
     borderRadius: 999,
   },
-  styleBadgeText: {
+  statusText: {
     fontSize: 10,
     fontWeight: '600',
     color: DIARY_THEME.inkPrimary,
   },
-  settingsButton: {
-    width: 28,
-    height: 28,
-    borderRadius: 14,
-    backgroundColor: 'rgba(255, 255, 255, 0.25)',
+  centerPlate: {
+    alignItems: 'center',
     justifyContent: 'center',
-    alignItems: 'center',
+    gap: 8,
   },
-  labelPlate: {
-    paddingVertical: 8,
+  coverTag: {
+    backgroundColor: 'rgba(255, 253, 248, 0.88)',
+    borderRadius: 8,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    maxWidth: '94%',
+    shadowColor: '#3A281A',
+    shadowOpacity: 0.08,
+    shadowRadius: 4,
+    shadowOffset: { width: 0, height: 2 },
   },
-  title: {
-    fontSize: 19,
-    fontWeight: '700',
-    lineHeight: 24,
-  },
-  subtitle: {
-    marginTop: 4,
+  coverTagTitle: {
     fontSize: 12,
-    fontWeight: '500',
+    fontWeight: '700',
+    color: DIARY_THEME.inkPrimary,
+    textAlign: 'center',
   },
-  bottomRow: {
+  claspPill: {
+    alignSelf: 'flex-end',
+    marginRight: -10,
+    width: 30,
+    height: 16,
+    borderTopLeftRadius: 8,
+    borderBottomLeftRadius: 8,
+    justifyContent: 'center',
+    paddingLeft: 5,
+  },
+  claspSnap: {
+    width: 7,
+    height: 7,
+    borderRadius: 3.5,
+    backgroundColor: 'rgba(255,255,255,0.75)',
+  },
+  bottomCoverRow: {
     flexDirection: 'row',
-    justifyContent: 'space-between',
     alignItems: 'center',
-    borderTopWidth: 1,
-    borderTopColor: 'rgba(255, 255, 255, 0.25)',
-    paddingTop: 8,
+    justifyContent: 'space-between',
   },
-  metaText: {
-    fontSize: 11,
+  avatarRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
+  avatarDot: {
+    width: 20,
+    height: 20,
+    borderRadius: 10,
+    borderWidth: 1.5,
+    borderColor: '#FFFFFF',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  avatarMore: {
+    backgroundColor: '#E5DDD3',
+    marginLeft: -6,
+  },
+  avatarInitial: {
+    fontSize: 9,
+    fontWeight: '700',
+    color: DIARY_THEME.inkPrimary,
+  },
+  actionCircleBtn: {
+    width: 26,
+    height: 26,
+    borderRadius: 13,
+    backgroundColor: 'rgba(255, 253, 248, 0.88)',
+    alignItems: 'center',
+    justifyContent: 'center',
+    shadowColor: '#3A281A',
+    shadowOpacity: 0.12,
+    shadowRadius: 3,
+    shadowOffset: { width: 0, height: 1 },
+  },
+  innerStitch: {
+    position: 'absolute',
+    top: 7,
+    bottom: 7,
+    right: 7,
+    left: 16,
+    borderWidth: 1,
+    borderStyle: 'dashed',
+    borderRadius: 10,
+  },
+  captionBlock: {
+    height: 44,
+    paddingTop: 7,
+    paddingHorizontal: 2,
+    alignItems: 'center',
+  },
+  belowTitle: {
+    fontSize: 13.5,
     fontWeight: '600',
+    color: DIARY_THEME.inkPrimary,
+    textAlign: 'center',
+  },
+  belowMeta: {
+    fontSize: 11,
+    color: '#9C8E82',
+    marginTop: 2,
+    textAlign: 'center',
   },
 });
