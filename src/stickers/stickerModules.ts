@@ -93,6 +93,14 @@ export const STICKER_IMAGE_MODULES: Record<string, ImageSourcePropType> = {
   'cherry-blossom': require('../../assets/stickers/roses/rose-blush.png'),
   'amber-candle': require('../../assets/stickers/festival/lantern-glow.png'),
   'love-ballons': require('../../assets/stickers/love/love_ballons.png'),
+  'love-cats': require('../../assets/stickers/love/love-cats.png'),
+  '11-11': require('../../assets/stickers/love/11-11.png'),
+  'love-hands': require('../../assets/stickers/love/love-hands.png'),
+  'love-music-timeline': require('../../assets/stickers/music/love-music-timeline.png'),
+  'memories': require('../../assets/stickers/text/memories.png'),
+  'cutie-pie': require('../../assets/stickers/text/cutie-pie.png'),
+
+
 };
 
 export function getStickerImageSource(stickerId: string): ImageSourcePropType | undefined {

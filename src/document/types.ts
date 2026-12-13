@@ -292,6 +292,7 @@ export type StickerCategory =
   | 'love'
   | 'party'
   | 'fashion'
+  | 'text'
   | 'activities';
 
 export interface StickerCollection {

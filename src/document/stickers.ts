@@ -14,6 +14,7 @@ export const STICKER_CATEGORIES: { id: StickerCategory | 'all'; label: string }[
   { id: 'love', label: 'Love' },
   { id: 'party', label: 'Party' },
   { id: 'fashion', label: 'Fashion' },
+  { id: 'text', label: 'Text' },
   { id: 'activities', label: 'Activities' },
 ];
 
@@ -192,6 +193,7 @@ const COLLECTION_SEEDS: CollectionSeed[] = [
       { id: 'vinyl-record', name: 'Vinyl Record' },
       { id: 'music-notes', name: 'Melody Notes' },
       { id: 'cassette-retro', name: 'Retro Tape' },
+      { id: 'love-music-timeline', name: 'Love Music Timeline' },
     ],
   },
   {
@@ -216,7 +218,10 @@ const COLLECTION_SEEDS: CollectionSeed[] = [
       { id: 'love-letter', name: 'Love Letter' },
       { id: 'sparkle-hearts', name: 'Twin Hearts' },
       { id: 'wax-heart-seal', name: 'Wax Seal' },
-      { id: 'love-ballons', name: 'Love Ballons' }
+      { id: 'love-ballons', name: 'Love Ballons' },
+      { id: 'love-cats', name: 'Love Cats' },
+      { id: '11-11', name: '11-11' },
+      { id: 'love-hands', name: 'Love Hands' },
     ],
   },
   {
@@ -265,6 +270,17 @@ const COLLECTION_SEEDS: CollectionSeed[] = [
       { id: 'tote-bag', name: 'Canvas Tote' },
       { id: 'ribbon-bow', name: 'Satin Bow' },
       { id: 'beret-hat', name: 'Cozy Beret' },
+    ],
+  },
+  {
+    id: 'text',
+    name: 'Text',
+    category: 'text',
+    cardColor: '#F7DFE7',
+    items: [
+      { id: 'memories', name: 'Memories' },
+      { id: 'cutie-pie', name: 'Cutie Pie' },
+
     ],
   },
   {
