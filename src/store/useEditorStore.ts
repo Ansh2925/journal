@@ -17,7 +17,13 @@ import {
   PaperBackground,
   Position,
 } from '@/document/types';
+import { isSupabaseConfigured } from '@/lib/supabase';
+import {
+  fetchPageByIdRemote,
+  syncPageElementsRemote,
+} from '@/services/pageService';
 import { getPageById, savePage, savePageDraft } from '@/storage/pageRepo';
+import { useLibraryStore } from '@/store/useLibraryStore';
 
 export type EditorToolSheet =
   | 'none'
@@ -52,6 +58,7 @@ interface EditorState {
   activeToolSheet: EditorToolSheet;
 
   openPage: (pageId: string) => Promise<void>;
+  applyRemotePagePatch: (patch: Partial<JournalPage>) => void;
   selectObject: (objectId: string | null) => void;
   setActiveToolSheet: (sheet: EditorToolSheet) => void;
   dismissRecoveryNotice: () => void;
@@ -118,8 +125,18 @@ export const useEditorStore = create<EditorState>((set, get) => {
       const latest = get().activePage;
       if (latest && get().isDirty) {
         void savePageDraft(latest);
+        if (isSupabaseConfigured()) {
+          const uid = useLibraryStore.getState().userProfile.id;
+          void syncPageElementsRemote({
+            page: latest,
+            currentUserId: uid !== 'local-user' ? uid : null,
+            recordHistorySnapshots: false,
+          }).catch(() => {
+            // Keep local SQLite draft intact when offline
+          });
+        }
       }
-    }, 800);
+    }, 950);
   }
 
   return {
@@ -137,22 +154,53 @@ export const useEditorStore = create<EditorState>((set, get) => {
       clearDraftTimer();
       set({ isLoading: true, selectedObjectId: null, activeToolSheet: 'none' });
       const loaded = await getPageById(pageId);
-      if (!loaded) {
+
+      let resolvedPage = loaded
+        ? loaded.hasRecoverableDraft && loaded.draftPage
+          ? loaded.draftPage
+          : loaded.page
+        : null;
+
+      if (isSupabaseConfigured() && !loaded?.hasRecoverableDraft) {
+        try {
+          const remotePage = await fetchPageByIdRemote(pageId);
+          if (remotePage) {
+            resolvedPage = remotePage;
+            await savePage(remotePage);
+          }
+        } catch {
+          // Offline or unauthenticated fallback to SQLite cache
+        }
+      }
+
+      if (!resolvedPage) {
         set({ activePage: null, isLoading: false, isDirty: false });
         return;
       }
 
-      const initialPage =
-        loaded.hasRecoverableDraft && loaded.draftPage ? loaded.draftPage : loaded.page;
-
+      const hasDraft = Boolean(loaded?.hasRecoverableDraft);
       set({
-        activePage: initialPage,
+        activePage: resolvedPage,
         past: [],
         future: [],
         isLoading: false,
-        isDirty: loaded.hasRecoverableDraft,
-        saveStatus: loaded.hasRecoverableDraft ? 'idle' : 'saved',
-        hasRecoveredDraft: loaded.hasRecoverableDraft,
+        isDirty: hasDraft,
+        saveStatus: hasDraft ? 'idle' : 'saved',
+        hasRecoveredDraft: hasDraft,
+      });
+    },
+
+    applyRemotePagePatch: (patch) => {
+      const current = get().activePage;
+      if (!current) return;
+      set({
+        activePage: {
+          ...current,
+          ...patch,
+          objects: patch.objects
+            ? normalizeLayerOrder(patch.objects)
+            : current.objects,
+        },
       });
     },
 
@@ -451,6 +499,14 @@ export const useEditorStore = create<EditorState>((set, get) => {
       set({ saveStatus: 'saving' });
       try {
         await savePage(page);
+        if (isSupabaseConfigured()) {
+          const uid = useLibraryStore.getState().userProfile.id;
+          await syncPageElementsRemote({
+            page,
+            currentUserId: uid !== 'local-user' ? uid : null,
+            recordHistorySnapshots: true,
+          });
+        }
         set({ isDirty: false, saveStatus: 'saved', hasRecoveredDraft: false });
         return page;
       } catch {
@@ -472,6 +528,16 @@ export const useEditorStore = create<EditorState>((set, get) => {
       const { activePage, isDirty } = get();
       if (activePage && isDirty) {
         await savePage(activePage);
+        if (isSupabaseConfigured()) {
+          const uid = useLibraryStore.getState().userProfile.id;
+          await syncPageElementsRemote({
+            page: activePage,
+            currentUserId: uid !== 'local-user' ? uid : null,
+            recordHistorySnapshots: true,
+          }).catch(() => {
+            // Preserve local SQLite save on offline exit
+          });
+        }
       }
       set({
         activePage: null,

@@ -16,13 +16,11 @@ import {
   SafeAreaView,
   useSafeAreaInsets,
 } from 'react-native-safe-area-context';
+import { useJournals } from '@/hooks/useJournals';
 import { Journal } from '@/document/types';
 import { CategoryTabs } from '@/library/CategoryTabs';
 import { HomeBottomNav, HomeNavTab } from '@/library/HomeBottomNav';
-import {
-  SettingsProfileSection,
-  SharedJournalsSection,
-} from '@/library/HomeSubViews';
+import { SharedJournalsSection } from '@/library/HomeSubViews';
 import { JournalActionSheet } from '@/library/JournalActionSheet';
 import { JournalCard } from '@/library/JournalCoverCard';
 import { NewJournalCard } from '@/library/NewJournalCard';
@@ -46,26 +44,31 @@ export default function HomeLibraryScreen() {
 
   const authUser = useAuthStore((state) => state.user);
   const isAuthHydrated = useAuthStore((state) => state.isHydrated);
-  const signOut = useAuthStore((state) => state.signOut);
 
-  const journals = useLibraryStore((state) => state.journals);
-  const assets = useLibraryStore((state) => state.assets);
+  const {
+    journals,
+    isLoading,
+    initialized,
+    error,
+    removeJournal,
+  } = useJournals();
   const userProfile = useLibraryStore((state) => state.userProfile);
-  const isLoading = useLibraryStore((state) => state.isLoading);
-  const initialized = useLibraryStore((state) => state.initialized);
-  const error = useLibraryStore((state) => state.error);
 
   const loadLibrary = useLibraryStore((state) => state.loadLibrary);
-  const updateProfile = useLibraryStore((state) => state.updateProfile);
   const renameJournal = useLibraryStore((state) => state.renameJournal);
   const duplicateJournal = useLibraryStore((state) => state.duplicateJournal);
   const updateJournalCollaborators = useLibraryStore(
     (state) => state.updateJournalCollaborators
   );
+  const shareJournalWithEmail = useLibraryStore(
+    (state) => state.shareJournalWithEmail
+  );
+  const removeMemberFromJournal = useLibraryStore(
+    (state) => state.removeMemberFromJournal
+  );
   const leaveSharedJournal = useLibraryStore(
     (state) => state.leaveSharedJournal
   );
-  const removeJournal = useLibraryStore((state) => state.removeJournal);
 
   const [activeNavTab, setActiveNavTab] = useState<HomeNavTab>('journals');
   const [selectedCategoryId, setSelectedCategoryId] = useState<string>('all');
@@ -325,22 +328,28 @@ export default function HomeLibraryScreen() {
             ) : null}
 
             <Pressable
-              onPress={() =>
-                setActiveNavTab((tab) =>
-                  tab === 'settings' ? 'journals' : 'settings'
-                )
-              }
+              onPress={() => router.push('/settings')}
               accessibilityRole="button"
               accessibilityLabel="Profile and settings"
               style={({ pressed }) => [
                 styles.profileChip,
-                { backgroundColor: userProfile.avatarColor },
+                { backgroundColor: authUser.avatarColor },
                 pressed && styles.pressed,
               ]}
             >
-              <Text style={styles.profileInitial}>
-                {userProfile.displayName.slice(0, 1).toUpperCase()}
-              </Text>
+              {authUser.avatarUri ? (
+                <Image
+                  source={{ uri: authUser.avatarUri }}
+                  style={styles.profileChipImage}
+                  resizeMode="cover"
+                />
+              ) : (
+                <Text style={styles.profileInitial}>
+                  {(authUser.fullName || userProfile.displayName)
+                    .slice(0, 1)
+                    .toUpperCase()}
+                </Text>
+              )}
             </Pressable>
           </View>
         </View>
@@ -377,49 +386,14 @@ export default function HomeLibraryScreen() {
 
         {/* Active Section Content */}
         <View style={styles.contentArea}>
-          {activeNavTab === 'journals' ? (
-            renderJournalsDashboard()
-          ) : activeNavTab === 'shared' ? (
+          {activeNavTab === 'shared' ? (
             <SharedJournalsSection
               journals={accessibleJournals}
               onOpenJournal={handleOpenJournal}
               onPressActions={setActionJournal}
             />
           ) : (
-            <SettingsProfileSection
-              key={`${authUser.id}-${userProfile.displayName}`}
-              profile={{
-                ...userProfile,
-                displayName:
-                  userProfile.id === authUser.id
-                    ? userProfile.displayName
-                    : authUser.fullName,
-              }}
-              userEmail={authUser.email}
-              journalCount={accessibleJournals.length}
-              assetCount={assets.length}
-              onSaveProfile={async (nextProfile) => {
-                await updateProfile({ ...nextProfile, id: authUser.id });
-                useAuthStore.setState((state) =>
-                  state.user
-                    ? {
-                        user: {
-                          ...state.user,
-                          fullName:
-                            nextProfile.displayName.trim() ||
-                            state.user.fullName,
-                        },
-                      }
-                    : state
-                );
-              }}
-              onOpenAssetLibrary={() => router.push('/assets')}
-              onCreateJournal={handleCreateNew}
-              onSignOut={async () => {
-                setActiveNavTab('journals');
-                await signOut();
-              }}
-            />
+            renderJournalsDashboard()
           )}
         </View>
       </View>
@@ -444,7 +418,13 @@ export default function HomeLibraryScreen() {
       <HomeBottomNav
         activeTab={activeNavTab}
         sharedBadgeCount={sharedWithMeCount}
-        onSelectTab={setActiveNavTab}
+        onSelectTab={(tab) => {
+          if (tab === 'settings') {
+            router.push('/settings');
+          } else {
+            setActiveNavTab(tab);
+          }
+        }}
         onPressCreate={handleCreateNew}
       />
 
@@ -462,6 +442,8 @@ export default function HomeLibraryScreen() {
           })
         }
         onSaveCollaborators={updateJournalCollaborators}
+        onInviteByEmail={shareJournalWithEmail}
+        onRemoveMember={removeMemberFromJournal}
         onDuplicate={async (journalId) => {
           await duplicateJournal(journalId);
         }}
@@ -536,6 +518,7 @@ const styles = StyleSheet.create({
     width: 34,
     height: 34,
     borderRadius: 17,
+    overflow: 'hidden',
     alignItems: 'center',
     justifyContent: 'center',
     borderWidth: 1.5,
@@ -545,6 +528,10 @@ const styles = StyleSheet.create({
     shadowRadius: 4,
     shadowOffset: { width: 0, height: 1 },
     elevation: 2,
+  },
+  profileChipImage: {
+    width: 34,
+    height: 34,
   },
   profileInitial: {
     fontSize: 14,

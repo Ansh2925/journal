@@ -16,6 +16,7 @@ export const STICKER_CATEGORIES: { id: StickerCategory | 'all'; label: string }[
   { id: 'fashion', label: 'Fashion' },
   { id: 'text', label: 'Text' },
   { id: 'activities', label: 'Activities' },
+  { id: 'alphabets', label: 'Alphabets'},
 ];
 
 interface CollectionSeed {
@@ -295,6 +296,40 @@ const COLLECTION_SEEDS: CollectionSeed[] = [
       { id: 'camping-tent', name: 'Cozy Tent' },
     ],
   },
+  {
+    id: 'alphabets',
+    name: 'Alphabets',
+    category: 'alphabets',
+    cardColor: '#F7DFE7',
+    items: [
+      { id: 'A', name: 'A' },
+      { id: 'B', name: 'B' },
+      { id: 'C', name: 'C' },
+      { id: 'D', name: 'D' },
+      { id: 'E', name: 'E' },
+      { id: 'F', name: 'F' },
+      { id: 'G', name: 'G' },
+      { id: 'H', name: 'H' },
+      { id: 'I', name: 'I' },
+      { id: 'J', name: 'J' },
+      { id: 'K', name: 'K' },
+      { id: 'L', name: 'L' },
+      { id: 'M', name: 'M' },
+      { id: 'N', name: 'N' },
+      { id: 'O', name: 'O' },
+      { id: 'P', name: 'P' },
+      { id: 'Q', name: 'Q' },
+      { id: 'R', name: 'R' },
+      { id: 'S', name: 'S' },
+      { id: 'T', name: 'T' },
+      { id: 'U', name: 'U' },
+      { id: 'V', name: 'V' },
+      { id: 'W', name: 'W' },
+      { id: 'X', name: 'X' },
+      { id: 'Y', name: 'Y' },
+      { id: 'Z', name: 'Z' }
+    ]
+  }
 ];
 
 export const STICKER_COLLECTIONS: StickerCollection[] = COLLECTION_SEEDS.map(

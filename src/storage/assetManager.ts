@@ -150,3 +150,20 @@ export async function deleteAssetsForJournal(journalId: string): Promise<void> {
   const db = await getDatabase();
   await db.runAsync('DELETE FROM local_assets WHERE journal_id = ?', journalId);
 }
+
+/**
+ * Copies a user-selected profile photo to local FileSystem storage and returns its persistent URI.
+ */
+export async function saveUserAvatarImage(
+  userId: string,
+  sourceUri: string
+): Promise<string> {
+  const dir = new Directory(Paths.document, ROOT_ASSET_FOLDER, 'avatars');
+  dir.create({ intermediates: true, idempotent: true });
+  const ext = getExtensionFromUri(sourceUri);
+  const fileName = `${userId}_${Date.now()}.${ext}`;
+  const srcFile = new File(sourceUri);
+  const destFile = new File(dir, fileName);
+  await srcFile.copy(destFile, { overwrite: true });
+  return destFile.uri;
+}

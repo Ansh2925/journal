@@ -26,10 +26,21 @@ import {
   TextObject,
 } from './types';
 
-export function generateId(prefix: string): string {
-  const timePart = Date.now().toString(36);
-  const randPart = Math.random().toString(36).slice(2, 9);
-  return `${prefix}_${timePart}_${randPart}`;
+export function generateUuid(): string {
+  const globalCrypto = (globalThis as { crypto?: { randomUUID?: () => string } })
+    .crypto;
+  if (typeof globalCrypto?.randomUUID === 'function') {
+    return globalCrypto.randomUUID();
+  }
+  return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, (c) => {
+    const r = Math.floor(Math.random() * 16);
+    const v = c === 'x' ? r : (r & 0x3) | 0x8;
+    return v.toString(16);
+  });
+}
+
+export function generateId(_prefix: string): string {
+  return generateUuid();
 }
 
 export function formatIsoDate(timestamp: number = Date.now()): string {

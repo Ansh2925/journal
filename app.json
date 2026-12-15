@@ -1,11 +1,11 @@
 {
   "expo": {
-    "name": "Journal",
-    "slug": "journal",
+    "name": "Everpage",
+    "slug": "everpage",
     "version": "1.0.0",
     "orientation": "portrait",
     "icon": "./assets/images/icon.png",
-    "scheme": "journal",
+    "scheme": "everpage",
     "userInterfaceStyle": "light",
     "ios": {
       "icon": "./assets/expo.icon"
@@ -18,7 +18,7 @@
         "monochromeImage": "./assets/images/android-icon-monochrome.png"
       },
       "predictiveBackGestureEnabled": false,
-      "package": "com.anonymous.journal"
+      "package": "com.anonymous.everpage"
     },
     "web": {
       "output": "server",

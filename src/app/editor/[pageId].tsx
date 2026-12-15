@@ -74,6 +74,7 @@ import { InteractiveCanvas } from '@/editor/InteractiveCanvas';
 import { LayerPanel } from '@/editor/LayerPanel';
 import { StickerBrowser } from '@/editor/StickerBrowser';
 import { TextFormattingToolbar } from '@/editor/TextFormattingToolbar';
+import { useJournalEditorSync } from '@/hooks/useJournalEditorSync';
 import { useEditorStore } from '@/store/useEditorStore';
 import { useLibraryStore } from '@/store/useLibraryStore';
 import { DIARY_THEME } from '@/theme/diaryTheme';
@@ -130,13 +131,25 @@ export default function JournalPageEditorScreen() {
   const closeEditor = useEditorStore((state) => state.closeEditor);
 
   const assets = useLibraryStore((state) => state.assets);
+  const userProfile = useLibraryStore((state) => state.userProfile);
+  const journals = useLibraryStore((state) => state.journals);
   const loadAssets = useLibraryStore((state) => state.loadAssets);
   const importPhotoAsset = useLibraryStore((state) => state.importPhotoAsset);
   const loadJournalPages = useLibraryStore((state) => state.loadJournalPages);
 
   // Drawing & zoom state
-  const currentUserId = 'local-user';
-  const allowEditOtherUsersDrawings = true;
+  const currentUserId = userProfile.id || 'local-user';
+  const parentJournal = useMemo(
+    () =>
+      activePage
+        ? journals.find((journal) => journal.id === activePage.journalId)
+        : undefined,
+    [activePage, journals]
+  );
+  const allowEditOtherUsersDrawings =
+    parentJournal?.sharingPermissions?.allowEditOthers ?? true;
+
+  useJournalEditorSync(pageId, currentUserId);
   const [isDrawingMode, setIsDrawingMode] = useState(false);
   const [drawTool, setDrawTool] = useState<DrawingToolType>('ballpoint');
   const [isEraserActive, setIsEraserActive] = useState(false);

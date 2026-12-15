@@ -11,19 +11,40 @@ import {
   JournalCollaborator,
   JournalPage,
   LocalAsset,
+  UserPreferences,
   UserProfile,
 } from '@/document/types';
+import { isSupabaseConfigured } from '@/lib/supabase';
+import {
+  createJournalRemote,
+  deleteJournalRemote,
+  fetchAccessibleJournalsRemote,
+  fetchJournalByIdRemote,
+  removeJournalMemberRemote,
+  shareJournalWithUserRemote,
+  updateJournalRemote,
+} from '@/services/journalService';
+import {
+  createPageRemote,
+  deletePageRemote,
+  fetchPagesByJournalRemote,
+  reorderPagesRemote,
+} from '@/services/pageService';
+import { uploadImageToBucket } from '@/services/storageService';
 import {
   deleteLocalAsset,
   importLocalImageAsset,
   listLocalAssets,
 } from '@/storage/assetManager';
 import {
+  DEFAULT_USER_PREFERENCES,
   deleteJournal,
   getJournalById,
+  getUserPreferences,
   getUserProfile,
   listJournals,
   saveJournal,
+  saveUserPreferences,
   saveUserProfile,
 } from '@/storage/journalRepo';
 import { updateAuthUserDisplayName } from '@/storage/authRepo';
@@ -40,12 +61,15 @@ interface LibraryState {
   pagesByJournal: Record<string, JournalPage[]>;
   assets: LocalAsset[];
   userProfile: UserProfile;
+  preferences: UserPreferences;
   isLoading: boolean;
   initialized: boolean;
   error: string | null;
 
   loadLibrary: () => Promise<void>;
   updateProfile: (profile: UserProfile) => Promise<void>;
+  updatePreferences: (next: Partial<UserPreferences>) => Promise<void>;
+  clearSessionState: () => void;
   refreshJournal: (journalId: string) => Promise<Journal | null>;
   createNewJournal: (
     input: CreateJournalInput & { initialTemplateId?: string }
@@ -57,11 +81,18 @@ interface LibraryState {
     journalId: string,
     collaborators: JournalCollaborator[]
   ) => Promise<void>;
+  shareJournalWithEmail: (
+    journalId: string,
+    email: string,
+    role: 'editor' | 'viewer'
+  ) => Promise<JournalCollaborator | null>;
+  removeMemberFromJournal: (journalId: string, memberId: string) => Promise<void>;
   leaveSharedJournal: (journalId: string) => Promise<void>;
   removeJournal: (journalId: string) => Promise<void>;
 
   loadJournalPages: (journalId: string) => Promise<JournalPage[]>;
   createPageInJournal: (journalId: string, templateId?: string) => Promise<JournalPage>;
+  reorderJournalPages: (journalId: string, orderedPageIds: string[]) => Promise<void>;
   removePage: (journalId: string, pageId: string) => Promise<void>;
 
   loadAssets: (journalId?: string) => Promise<void>;
@@ -80,6 +111,7 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
   pagesByJournal: {},
   assets: [],
   userProfile: INITIAL_PROFILE,
+  preferences: DEFAULT_USER_PREFERENCES,
   isLoading: false,
   initialized: false,
   error: null,
@@ -92,15 +124,32 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
         currentProfile.id && currentProfile.id !== 'local-user'
           ? currentProfile.id
           : undefined;
-      const [journals, assets, userProfile] = await Promise.all([
+
+      const [localJournals, assets, userProfile] = await Promise.all([
         listJournals(),
         listLocalAssets(),
         getUserProfile(preferredId),
       ]);
+      const preferences = await getUserPreferences(userProfile.id);
+
+      let journals = localJournals;
+      if (isSupabaseConfigured() && userProfile.id !== 'local-user') {
+        try {
+          const remoteJournals = await fetchAccessibleJournalsRemote(userProfile.id);
+          journals = remoteJournals;
+          for (const j of remoteJournals) {
+            await saveJournal(j);
+          }
+        } catch {
+          // Offline / transient network failure gracefully uses cached SQLite journals
+        }
+      }
+
       set({
         journals,
         assets,
         userProfile,
+        preferences,
         isLoading: false,
         initialized: true,
       });
@@ -111,6 +160,26 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
         error: err instanceof Error ? err.message : 'Failed to load journals',
       });
     }
+  },
+
+  updatePreferences: async (partial) => {
+    const current = get().preferences;
+    const next: UserPreferences = { ...current, ...partial };
+    const userId = get().userProfile.id;
+    await saveUserPreferences(userId, next);
+    set({ preferences: next });
+  },
+
+  clearSessionState: () => {
+    set({
+      journals: [],
+      pagesByJournal: {},
+      assets: [],
+      userProfile: INITIAL_PROFILE,
+      preferences: DEFAULT_USER_PREFERENCES,
+      initialized: false,
+      error: null,
+    });
   },
 
   updateProfile: async (profile: UserProfile) => {
@@ -137,13 +206,25 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
   },
 
   refreshJournal: async (journalId: string) => {
-    const journal = await getJournalById(journalId);
+    const profileId = get().userProfile.id;
+    let journal: Journal | null = null;
+    if (isSupabaseConfigured() && profileId !== 'local-user') {
+      try {
+        journal = await fetchJournalByIdRemote(journalId, profileId);
+        if (journal) await saveJournal(journal);
+      } catch {
+        journal = null;
+      }
+    }
+    if (!journal) {
+      journal = await getJournalById(journalId);
+    }
     if (!journal) return null;
     set((state) => {
       const exists = state.journals.some((j) => j.id === journalId);
       const journals = exists
-        ? state.journals.map((j) => (j.id === journalId ? journal : j))
-        : [journal, ...state.journals];
+        ? state.journals.map((j) => (j.id === journalId ? journal! : j))
+        : [journal!, ...state.journals];
       return { journals };
     });
     return journal;
@@ -151,20 +232,26 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
 
   createNewJournal: async (input) => {
     const profile = get().userProfile;
-    const journal = createJournal({
+    let journal = createJournal({
       ...input,
       ownerId: input.ownerId ?? profile.id,
       ownerName: input.ownerName ?? profile.displayName,
     });
-    const firstPage = createJournalPage({
+    let firstPage = createJournalPage({
       journalId: journal.id,
       orderIndex: 0,
       title: 'First Page',
       background: journal.defaultBackground,
       templateId: input.initialTemplateId,
     });
-    journal.pageIds = [firstPage.id];
 
+    if (isSupabaseConfigured() && profile.id !== 'local-user') {
+      journal = await createJournalRemote(journal, profile.id);
+      firstPage = { ...firstPage, journalId: journal.id };
+      firstPage = await createPageRemote(firstPage, profile.id);
+    }
+
+    journal.pageIds = [firstPage.id];
     await saveJournal(journal);
     await savePage(firstPage);
 
@@ -185,6 +272,9 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
       updatedAt: Date.now(),
     };
     await saveJournal(updated);
+    if (isSupabaseConfigured()) {
+      await updateJournalRemote(updated);
+    }
     set((state) => ({
       journals: state.journals.map((j) => (j.id === updated.id ? updated : j)),
     }));
@@ -203,6 +293,9 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
       updatedAt: Date.now(),
     };
     await saveJournal(updated);
+    if (isSupabaseConfigured()) {
+      await updateJournalRemote(updated);
+    }
     set((state) => ({
       journals: state.journals.map((j) => (j.id === journalId ? updated : j)),
     }));
@@ -283,9 +376,79 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
     }));
   },
 
+  shareJournalWithEmail: async (
+    journalId: string,
+    email: string,
+    role: 'editor' | 'viewer'
+  ) => {
+    const target = get().journals.find((j) => j.id === journalId);
+    if (
+      !target ||
+      target.isSharedWithMe ||
+      target.permissions?.canManageSharing === false
+    ) {
+      return null;
+    }
+
+    const member = isSupabaseConfigured()
+      ? await shareJournalWithUserRemote({
+          journalId,
+          targetEmail: email,
+          role,
+        })
+      : {
+          id: generateId('col'),
+          name: email.trim(),
+          role,
+          addedAt: Date.now(),
+        };
+
+    const existing = target.collaborators ?? [];
+    const nextCollaborators = [
+      ...existing.filter((c) => c.id !== member.id),
+      member,
+    ];
+    const updated: Journal = {
+      ...target,
+      collaborators: nextCollaborators,
+      updatedAt: Date.now(),
+    };
+    await saveJournal(updated);
+    set((state) => ({
+      journals: state.journals.map((j) => (j.id === journalId ? updated : j)),
+    }));
+    return member;
+  },
+
+  removeMemberFromJournal: async (journalId: string, memberId: string) => {
+    const target = get().journals.find((j) => j.id === journalId);
+    if (
+      !target ||
+      target.isSharedWithMe ||
+      target.permissions?.canManageSharing === false
+    ) {
+      return;
+    }
+    if (isSupabaseConfigured()) {
+      await removeJournalMemberRemote(journalId, memberId);
+    }
+    const updated: Journal = {
+      ...target,
+      collaborators: (target.collaborators ?? []).filter((c) => c.id !== memberId),
+      updatedAt: Date.now(),
+    };
+    await saveJournal(updated);
+    set((state) => ({
+      journals: state.journals.map((j) => (j.id === journalId ? updated : j)),
+    }));
+  },
+
   leaveSharedJournal: async (journalId: string) => {
     const target = get().journals.find((j) => j.id === journalId);
     if (!target || !target.isSharedWithMe) return;
+    if (isSupabaseConfigured()) {
+      await removeJournalMemberRemote(journalId, get().userProfile.id);
+    }
     await deleteJournal(journalId);
     set((state) => {
       const nextPages = { ...state.pagesByJournal };
@@ -302,6 +465,9 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
     if (target && (target.isSharedWithMe || target.permissions?.canDelete === false)) {
       return;
     }
+    if (isSupabaseConfigured()) {
+      await deleteJournalRemote(journalId);
+    }
     await deleteJournal(journalId);
     set((state) => {
       const nextPages = { ...state.pagesByJournal };
@@ -315,7 +481,19 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
   },
 
   loadJournalPages: async (journalId: string) => {
-    const pages = await listPagesByJournal(journalId);
+    let pages: JournalPage[] = [];
+    if (isSupabaseConfigured() && get().userProfile.id !== 'local-user') {
+      try {
+        pages = await fetchPagesByJournalRemote(journalId);
+        for (const p of pages) {
+          await savePage(p);
+        }
+      } catch {
+        pages = await listPagesByJournal(journalId);
+      }
+    } else {
+      pages = await listPagesByJournal(journalId);
+    }
     set((state) => ({
       pagesByJournal: {
         ...state.pagesByJournal,
@@ -329,13 +507,16 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
     const existing =
       get().pagesByJournal[journalId] ?? (await listPagesByJournal(journalId));
     const journal = get().journals.find((j) => j.id === journalId);
-    const newPage = createJournalPage({
+    let newPage = createJournalPage({
       journalId,
       orderIndex: existing.length,
       background: templateId ? undefined : journal?.defaultBackground,
       templateId,
     });
 
+    if (isSupabaseConfigured() && get().userProfile.id !== 'local-user') {
+      newPage = await createPageRemote(newPage, get().userProfile.id);
+    }
     await savePage(newPage);
     const updatedPages = [...existing, newPage];
 
@@ -366,7 +547,32 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
     return newPage;
   },
 
+  reorderJournalPages: async (journalId: string, orderedPageIds: string[]) => {
+    const pages = get().pagesByJournal[journalId] ?? [];
+    const pageMap = new Map(pages.map((p) => [p.id, p]));
+    const reindexed = orderedPageIds
+      .map((id) => pageMap.get(id))
+      .filter((p): p is JournalPage => Boolean(p))
+      .map((page, index) => ({ ...page, orderIndex: index }));
+
+    if (isSupabaseConfigured()) {
+      await reorderPagesRemote(reindexed.map((p) => p.id));
+    }
+    for (const p of reindexed) {
+      await savePage(p);
+    }
+    set((state) => ({
+      pagesByJournal: {
+        ...state.pagesByJournal,
+        [journalId]: reindexed,
+      },
+    }));
+  },
+
   removePage: async (journalId: string, pageId: string) => {
+    if (isSupabaseConfigured()) {
+      await deletePageRemote(pageId);
+    }
     await deletePage(pageId, journalId);
     const remaining = (get().pagesByJournal[journalId] ?? []).filter(
       (p) => p.id !== pageId
@@ -377,6 +583,9 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
       orderIndex: index,
     }));
 
+    if (isSupabaseConfigured()) {
+      await reorderPagesRemote(reindexed.map((p) => p.id));
+    }
     for (const page of reindexed) {
       await savePage(page);
     }
@@ -401,6 +610,17 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
 
   importPhotoAsset: async (params) => {
     const asset = await importLocalImageAsset(params);
+    if (isSupabaseConfigured() && get().userProfile.id !== 'local-user') {
+      void uploadImageToBucket({
+        bucket: 'journal-images',
+        ownerFolderId: params.journalId,
+        localUri: params.sourceUri,
+        mimeType: params.mimeType,
+        fileName: `${asset.id}.jpg`,
+      }).catch(() => {
+        // Keep local asset working offline if remote upload fails transiently
+      });
+    }
     set((state) => ({
       assets: [asset, ...state.assets],
     }));

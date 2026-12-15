@@ -27,6 +27,13 @@ async function initializeSchema(db: SQLite.SQLiteDatabase): Promise<void> {
       id TEXT PRIMARY KEY NOT NULL,
       display_name TEXT NOT NULL,
       avatar_color TEXT NOT NULL,
+      avatar_uri TEXT,
+      updated_at INTEGER NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS user_preferences (
+      user_id TEXT PRIMARY KEY NOT NULL,
+      preferences_json TEXT NOT NULL,
       updated_at INTEGER NOT NULL
     );
 
@@ -39,6 +46,7 @@ async function initializeSchema(db: SQLite.SQLiteDatabase): Promise<void> {
       provider TEXT NOT NULL DEFAULT 'email',
       provider_subject TEXT,
       avatar_color TEXT NOT NULL,
+      avatar_uri TEXT,
       created_at INTEGER NOT NULL,
       updated_at INTEGER NOT NULL
     );
@@ -53,6 +61,11 @@ async function initializeSchema(db: SQLite.SQLiteDatabase): Promise<void> {
       expires_at INTEGER NOT NULL,
       created_at INTEGER NOT NULL,
       FOREIGN KEY (user_id) REFERENCES auth_users(id) ON DELETE CASCADE
+    );
+
+    CREATE TABLE IF NOT EXISTS supabase_kv (
+      key TEXT PRIMARY KEY NOT NULL,
+      value TEXT NOT NULL
     );
 
     CREATE TABLE IF NOT EXISTS pages (
@@ -96,6 +109,20 @@ async function initializeSchema(db: SQLite.SQLiteDatabase): Promise<void> {
   const hasMetadata = journalColumns.some((col) => col.name === 'metadata_json');
   if (!hasMetadata) {
     await db.execAsync('ALTER TABLE journals ADD COLUMN metadata_json TEXT;');
+  }
+
+  const profileCols = await db.getAllAsync<{ name: string }>(
+    'PRAGMA table_info(user_profile)'
+  );
+  if (!profileCols.some((c) => c.name === 'avatar_uri')) {
+    await db.execAsync('ALTER TABLE user_profile ADD COLUMN avatar_uri TEXT;');
+  }
+
+  const authUserCols = await db.getAllAsync<{ name: string }>(
+    'PRAGMA table_info(auth_users)'
+  );
+  if (!authUserCols.some((c) => c.name === 'avatar_uri')) {
+    await db.execAsync('ALTER TABLE auth_users ADD COLUMN avatar_uri TEXT;');
   }
 }
 

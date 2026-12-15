@@ -1,5 +1,17 @@
 import { create } from 'zustand';
 import { signInWithGoogleOAuth } from '@/auth/googleAuth';
+import { isSupabaseConfigured } from '@/lib/supabase';
+import {
+  restoreSupabaseSession,
+  sendSupabasePasswordReset,
+  signInWithGoogleSupabase,
+  signInWithSupabase,
+  signOutSupabase,
+  signUpWithSupabase,
+  updateSupabasePassword,
+  updateSupabaseProfile,
+} from '@/services/authService';
+import { uploadImageToBucket } from '@/services/storageService';
 import {
   authenticateGoogleProfile,
   authenticateLocalUser,
@@ -8,6 +20,7 @@ import {
   getActiveSession,
   registerLocalUser,
   resetLocalUserPassword,
+  updateAuthUserProfile,
 } from '@/storage/authRepo';
 import { useLibraryStore } from '@/store/useLibraryStore';
 
@@ -28,9 +41,13 @@ interface AuthState {
   signInWithGoogle: () => Promise<boolean>;
   resetPassword: (params: {
     email: string;
-    newPassword: string;
+    newPassword?: string;
   }) => Promise<boolean>;
-  signOut: () => Promise<void>;
+  updateProfile: (params: {
+    fullName: string;
+    avatarUri?: string | null;
+  }) => Promise<boolean>;
+  signOut: () => Promise<boolean>;
   clearError: () => void;
 }
 
@@ -40,6 +57,7 @@ function syncProfileToLibrary(user: AuthUser) {
       id: user.id,
       displayName: user.fullName,
       avatarColor: user.avatarColor,
+      avatarUri: user.avatarUri,
     },
   });
 }
@@ -53,7 +71,10 @@ export const useAuthStore = create<AuthState>((set) => ({
 
   hydrateSession: async () => {
     try {
-      const session = await getActiveSession();
+      const session = isSupabaseConfigured()
+        ? await restoreSupabaseSession()
+        : await getActiveSession();
+
       if (session) {
         syncProfileToLibrary(session.user);
         set({
@@ -73,6 +94,27 @@ export const useAuthStore = create<AuthState>((set) => ({
   signUp: async (params) => {
     set({ isSubmitting: true, error: null });
     try {
+      if (isSupabaseConfigured()) {
+        const res = await signUpWithSupabase(params);
+        if (res.needsEmailConfirmation || !res.user || !res.token) {
+          set({
+            isSubmitting: false,
+            error:
+              'Confirmation email sent. Please verify your inbox, then log in.',
+          });
+          return false;
+        }
+        syncProfileToLibrary(res.user);
+        await useLibraryStore.getState().loadLibrary();
+        set({
+          user: res.user,
+          sessionToken: res.token,
+          isSubmitting: false,
+          error: null,
+        });
+        return true;
+      }
+
       const { user, token } = await registerLocalUser(params);
       syncProfileToLibrary(user);
       await useLibraryStore.getState().loadLibrary();
@@ -90,10 +132,18 @@ export const useAuthStore = create<AuthState>((set) => ({
   signIn: async (params) => {
     set({ isSubmitting: true, error: null });
     try {
-      const { user, token } = await authenticateLocalUser(params);
-      syncProfileToLibrary(user);
+      const result = isSupabaseConfigured()
+        ? await signInWithSupabase(params)
+        : await authenticateLocalUser(params);
+
+      syncProfileToLibrary(result.user);
       await useLibraryStore.getState().loadLibrary();
-      set({ user, sessionToken: token, isSubmitting: false, error: null });
+      set({
+        user: result.user,
+        sessionToken: result.token,
+        isSubmitting: false,
+        error: null,
+      });
       return true;
     } catch (err) {
       set({
@@ -106,13 +156,33 @@ export const useAuthStore = create<AuthState>((set) => ({
 
   signInWithGoogle: async () => {
     set({ isSubmitting: true, error: null });
-    const oauthResult = await signInWithGoogleOAuth();
 
+    if (isSupabaseConfigured()) {
+      const res = await signInWithGoogleSupabase();
+      if (res.status === 'cancelled') {
+        set({ isSubmitting: false });
+        return false;
+      }
+      if (res.status !== 'success') {
+        set({ isSubmitting: false, error: res.message });
+        return false;
+      }
+      syncProfileToLibrary(res.user);
+      await useLibraryStore.getState().loadLibrary();
+      set({
+        user: res.user,
+        sessionToken: res.token,
+        isSubmitting: false,
+        error: null,
+      });
+      return true;
+    }
+
+    const oauthResult = await signInWithGoogleOAuth();
     if (oauthResult.status === 'cancelled') {
       set({ isSubmitting: false });
       return false;
     }
-
     if (oauthResult.status !== 'success') {
       set({ isSubmitting: false, error: oauthResult.message });
       return false;
@@ -137,7 +207,24 @@ export const useAuthStore = create<AuthState>((set) => ({
   resetPassword: async (params) => {
     set({ isSubmitting: true, error: null });
     try {
-      await resetLocalUserPassword(params);
+      if (isSupabaseConfigured()) {
+        const activeUser = useAuthStore.getState().user;
+        if (activeUser && params.newPassword) {
+          await updateSupabasePassword(params.newPassword);
+        } else {
+          await sendSupabasePasswordReset(params.email);
+        }
+        set({ isSubmitting: false, error: null });
+        return true;
+      }
+
+      if (!params.newPassword) {
+        throw new Error('New password is required.');
+      }
+      await resetLocalUserPassword({
+        email: params.email,
+        newPassword: params.newPassword,
+      });
       set({ isSubmitting: false, error: null });
       return true;
     } catch (err) {
@@ -150,9 +237,85 @@ export const useAuthStore = create<AuthState>((set) => ({
     }
   },
 
+  updateProfile: async ({ fullName, avatarUri }) => {
+    const current = useAuthStore.getState().user;
+    if (!current) return false;
+    set({ isSubmitting: true, error: null });
+    try {
+      if (isSupabaseConfigured()) {
+        let avatarStoragePath: string | null | undefined;
+        if (avatarUri === null) {
+          avatarStoragePath = null;
+        } else if (
+          avatarUri &&
+          avatarUri !== current.avatarUri &&
+          !avatarUri.startsWith('http')
+        ) {
+          const uploaded = await uploadImageToBucket({
+            bucket: 'user-avatars',
+            ownerFolderId: current.id,
+            localUri: avatarUri,
+            fileName: `avatar_${Date.now()}.jpg`,
+          });
+          avatarStoragePath = uploaded.storagePath;
+        }
+
+        const updated = await updateSupabaseProfile({
+          userId: current.id,
+          fullName,
+          avatarStoragePath,
+        });
+        syncProfileToLibrary(updated);
+        await useLibraryStore.getState().loadLibrary();
+        set({ user: updated, isSubmitting: false, error: null });
+        return true;
+      }
+
+      const updated = await updateAuthUserProfile({
+        userId: current.id,
+        fullName,
+        avatarUri: avatarUri === undefined ? current.avatarUri : avatarUri,
+      });
+      if (!updated) {
+        set({ isSubmitting: false, error: 'Account record not found.' });
+        return false;
+      }
+      syncProfileToLibrary(updated);
+      await useLibraryStore.getState().loadLibrary();
+      set({ user: updated, isSubmitting: false, error: null });
+      return true;
+    } catch (err) {
+      set({
+        isSubmitting: false,
+        error: err instanceof Error ? err.message : 'Unable to save profile.',
+      });
+      return false;
+    }
+  },
+
   signOut: async () => {
-    await clearActiveSession();
-    set({ user: null, sessionToken: null, error: null });
+    set({ isSubmitting: true, error: null });
+    try {
+      if (isSupabaseConfigured()) {
+        await signOutSupabase();
+      } else {
+        await clearActiveSession();
+      }
+      useLibraryStore.getState().clearSessionState();
+      set({
+        user: null,
+        sessionToken: null,
+        isSubmitting: false,
+        error: null,
+      });
+      return true;
+    } catch (err) {
+      set({
+        isSubmitting: false,
+        error: err instanceof Error ? err.message : 'Unable to log out right now.',
+      });
+      return false;
+    }
   },
 
   clearError: () => set({ error: null }),

@@ -8,6 +8,7 @@ import {
   JournalTypeLabel,
   JournalUserRef,
   PaperBackground,
+  UserPreferences,
   UserProfile,
 } from '@/document/types';
 import { deleteAssetsForJournal } from './assetManager';
@@ -42,7 +43,15 @@ interface UserProfileRow {
   id: string;
   display_name: string;
   avatar_color: string;
+  avatar_uri: string | null;
 }
+
+export const DEFAULT_USER_PREFERENCES: UserPreferences = {
+  appearance: 'light',
+  dailyReminderEnabled: false,
+  weeklyDigestEnabled: false,
+  autoLocalBackup: true,
+};
 
 const DEFAULT_PROFILE: UserProfile = {
   id: 'local-user',
@@ -172,7 +181,7 @@ export async function getUserProfile(preferredUserId?: string): Promise<UserProf
   const db = await getDatabase();
   if (preferredUserId) {
     const exact = await db.getFirstAsync<UserProfileRow>(
-      'SELECT id, display_name, avatar_color FROM user_profile WHERE id = ?',
+      'SELECT id, display_name, avatar_color, avatar_uri FROM user_profile WHERE id = ?',
       preferredUserId
     );
     if (exact) {
@@ -180,6 +189,7 @@ export async function getUserProfile(preferredUserId?: string): Promise<UserProf
         id: exact.id,
         displayName: exact.display_name,
         avatarColor: exact.avatar_color,
+        avatarUri: exact.avatar_uri ?? undefined,
       };
     }
   }
@@ -188,8 +198,9 @@ export async function getUserProfile(preferredUserId?: string): Promise<UserProf
     id: string;
     full_name: string;
     avatar_color: string;
+    avatar_uri: string | null;
   }>(
-    `SELECT u.id, u.full_name, u.avatar_color
+    `SELECT u.id, u.full_name, u.avatar_color, u.avatar_uri
      FROM auth_sessions s
      JOIN auth_users u ON u.id = s.user_id
      ORDER BY s.created_at DESC
@@ -198,8 +209,8 @@ export async function getUserProfile(preferredUserId?: string): Promise<UserProf
 
   const row = await db.getFirstAsync<UserProfileRow>(
     activeAuthRow
-      ? 'SELECT id, display_name, avatar_color FROM user_profile WHERE id = ?'
-      : 'SELECT id, display_name, avatar_color FROM user_profile ORDER BY updated_at DESC LIMIT 1',
+      ? 'SELECT id, display_name, avatar_color, avatar_uri FROM user_profile WHERE id = ?'
+      : 'SELECT id, display_name, avatar_color, avatar_uri FROM user_profile ORDER BY updated_at DESC LIMIT 1',
     ...(activeAuthRow ? [activeAuthRow.id] : [])
   );
 
@@ -208,6 +219,7 @@ export async function getUserProfile(preferredUserId?: string): Promise<UserProf
       id: row.id,
       displayName: row.display_name,
       avatarColor: row.avatar_color,
+      avatarUri: row.avatar_uri ?? activeAuthRow?.avatar_uri ?? undefined,
     };
   }
 
@@ -216,6 +228,7 @@ export async function getUserProfile(preferredUserId?: string): Promise<UserProf
       id: activeAuthRow.id,
       displayName: activeAuthRow.full_name,
       avatarColor: activeAuthRow.avatar_color,
+      avatarUri: activeAuthRow.avatar_uri ?? undefined,
     };
   }
 
@@ -225,15 +238,47 @@ export async function getUserProfile(preferredUserId?: string): Promise<UserProf
 export async function saveUserProfile(profile: UserProfile): Promise<void> {
   const db = await getDatabase();
   await db.runAsync(
-    `INSERT INTO user_profile (id, display_name, avatar_color, updated_at)
-     VALUES (?, ?, ?, ?)
+    `INSERT INTO user_profile (id, display_name, avatar_color, avatar_uri, updated_at)
+     VALUES (?, ?, ?, ?, ?)
      ON CONFLICT(id) DO UPDATE SET
        display_name = excluded.display_name,
        avatar_color = excluded.avatar_color,
+       avatar_uri = excluded.avatar_uri,
        updated_at = excluded.updated_at`,
     profile.id,
     profile.displayName.trim() || DEFAULT_PROFILE.displayName,
     profile.avatarColor,
+    profile.avatarUri ?? null,
+    Date.now()
+  );
+}
+
+export async function getUserPreferences(userId: string): Promise<UserPreferences> {
+  const db = await getDatabase();
+  const row = await db.getFirstAsync<{ preferences_json: string }>(
+    'SELECT preferences_json FROM user_preferences WHERE user_id = ?',
+    userId
+  );
+  if (!row) return DEFAULT_USER_PREFERENCES;
+  return {
+    ...DEFAULT_USER_PREFERENCES,
+    ...safeParseJson<Partial<UserPreferences>>(row.preferences_json, {}),
+  };
+}
+
+export async function saveUserPreferences(
+  userId: string,
+  preferences: UserPreferences
+): Promise<void> {
+  const db = await getDatabase();
+  await db.runAsync(
+    `INSERT INTO user_preferences (user_id, preferences_json, updated_at)
+     VALUES (?, ?, ?)
+     ON CONFLICT(user_id) DO UPDATE SET
+       preferences_json = excluded.preferences_json,
+       updated_at = excluded.updated_at`,
+    userId,
+    JSON.stringify(preferences),
     Date.now()
   );
 }

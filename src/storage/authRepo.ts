@@ -9,6 +9,7 @@ export interface AuthUser {
   email: string;
   provider: 'email' | 'google';
   avatarColor: string;
+  avatarUri?: string;
   createdAt: number;
 }
 
@@ -21,6 +22,7 @@ interface AuthUserRow {
   provider: string;
   provider_subject: string | null;
   avatar_color: string;
+  avatar_uri: string | null;
   created_at: number;
   updated_at: number;
 }
@@ -43,6 +45,7 @@ function rowToAuthUser(row: AuthUserRow): AuthUser {
     email: row.email,
     provider: row.provider === 'google' ? 'google' : 'email',
     avatarColor: row.avatar_color,
+    avatarUri: row.avatar_uri ?? undefined,
     createdAt: row.created_at,
   };
 }
@@ -76,6 +79,7 @@ async function createSessionForUser(user: AuthUser): Promise<string> {
     id: user.id,
     displayName: user.fullName,
     avatarColor: user.avatarColor,
+    avatarUri: user.avatarUri,
   });
 
   return token;
@@ -307,6 +311,42 @@ export async function updateAuthUserDisplayName(
     Date.now(),
     userId
   );
+}
+
+export async function updateAuthUserProfile(params: {
+  userId: string;
+  fullName: string;
+  avatarUri?: string | null;
+}): Promise<AuthUser | null> {
+  const db = await getDatabase();
+  const cleanName = params.fullName.trim();
+  if (!cleanName) {
+    throw new Error('Full name cannot be empty.');
+  }
+  const now = Date.now();
+  await db.runAsync(
+    `UPDATE auth_users
+     SET full_name = ?, avatar_uri = ?, updated_at = ?
+     WHERE id = ?`,
+    cleanName,
+    params.avatarUri === undefined ? null : params.avatarUri,
+    now,
+    params.userId
+  );
+
+  const row = await db.getFirstAsync<AuthUserRow>(
+    'SELECT * FROM auth_users WHERE id = ?',
+    params.userId
+  );
+  if (!row) return null;
+  const user = rowToAuthUser(row);
+  await saveUserProfile({
+    id: user.id,
+    displayName: user.fullName,
+    avatarColor: user.avatarColor,
+    avatarUri: user.avatarUri,
+  });
+  return user;
 }
 
 export async function clearActiveSession(): Promise<void> {

@@ -1,0 +1,366 @@
+export type Json =
+  | string
+  | number
+  | boolean
+  | null
+  | { [key: string]: Json | undefined }
+  | Json[];
+
+export type JournalVisibilityDb = 'private' | 'shared';
+export type JournalMemberRoleDb = 'owner' | 'editor' | 'viewer';
+export type ElementTypeDb =
+  | 'text'
+  | 'image'
+  | 'sticker'
+  | 'drawing'
+  | 'sticky_note'
+  | 'decorative';
+
+export type Database = {
+  __InternalSupabase: {
+    PostgrestVersion: '17.1';
+  };
+  public: {
+    Tables: {
+      profiles: {
+        Row: {
+          id: string;
+          full_name: string;
+          email: string;
+          avatar_url: string | null;
+          created_at: string;
+          updated_at: string;
+        };
+        ComputedFields: never;
+        Insert: {
+          id: string;
+          full_name: string;
+          email: string;
+          avatar_url?: string | null;
+          created_at?: string;
+          updated_at?: string;
+        };
+        Update: {
+          id?: string;
+          full_name?: string;
+          email?: string;
+          avatar_url?: string | null;
+          created_at?: string;
+          updated_at?: string;
+        };
+        Relationships: [];
+      };
+      journals: {
+        Row: {
+          id: string;
+          owner_id: string;
+          title: string;
+          description: string | null;
+          cover_url: string | null;
+          visibility: JournalVisibilityDb;
+          metadata: Json;
+          created_at: string;
+          updated_at: string;
+        };
+        ComputedFields: never;
+        Insert: {
+          id?: string;
+          owner_id: string;
+          title: string;
+          description?: string | null;
+          cover_url?: string | null;
+          visibility?: JournalVisibilityDb;
+          metadata?: Json;
+          created_at?: string;
+          updated_at?: string;
+        };
+        Update: {
+          id?: string;
+          owner_id?: string;
+          title?: string;
+          description?: string | null;
+          cover_url?: string | null;
+          visibility?: JournalVisibilityDb;
+          metadata?: Json;
+          created_at?: string;
+          updated_at?: string;
+        };
+        Relationships: [
+          {
+            foreignKeyName: 'journals_owner_id_fkey';
+            columns: ['owner_id'];
+            isOneToOne: false;
+            referencedRelation: 'profiles';
+            referencedColumns: ['id'];
+          },
+        ];
+      };
+      journal_members: {
+        Row: {
+          id: string;
+          journal_id: string;
+          user_id: string;
+          role: JournalMemberRoleDb;
+          can_edit_others: boolean;
+          can_delete_others: boolean;
+          joined_at: string;
+        };
+        ComputedFields: never;
+        Insert: {
+          id?: string;
+          journal_id: string;
+          user_id: string;
+          role?: JournalMemberRoleDb;
+          can_edit_others?: boolean;
+          can_delete_others?: boolean;
+          joined_at?: string;
+        };
+        Update: {
+          id?: string;
+          journal_id?: string;
+          user_id?: string;
+          role?: JournalMemberRoleDb;
+          can_edit_others?: boolean;
+          can_delete_others?: boolean;
+          joined_at?: string;
+        };
+        Relationships: [
+          {
+            foreignKeyName: 'journal_members_journal_id_fkey';
+            columns: ['journal_id'];
+            isOneToOne: false;
+            referencedRelation: 'journals';
+            referencedColumns: ['id'];
+          },
+          {
+            foreignKeyName: 'journal_members_user_id_fkey';
+            columns: ['user_id'];
+            isOneToOne: false;
+            referencedRelation: 'profiles';
+            referencedColumns: ['id'];
+          },
+        ];
+      };
+      pages: {
+        Row: {
+          id: string;
+          journal_id: string;
+          title: string;
+          page_order: number;
+          background: Json;
+          page_type: string;
+          entry_date: string | null;
+          dimensions: Json;
+          created_at: string;
+          updated_at: string;
+        };
+        ComputedFields: never;
+        Insert: {
+          id?: string;
+          journal_id: string;
+          title: string;
+          page_order?: number;
+          background?: Json;
+          page_type?: string;
+          entry_date?: string | null;
+          dimensions?: Json;
+          created_at?: string;
+          updated_at?: string;
+        };
+        Update: {
+          id?: string;
+          journal_id?: string;
+          title?: string;
+          page_order?: number;
+          background?: Json;
+          page_type?: string;
+          entry_date?: string | null;
+          dimensions?: Json;
+          created_at?: string;
+          updated_at?: string;
+        };
+        Relationships: [
+          {
+            foreignKeyName: 'pages_journal_id_fkey';
+            columns: ['journal_id'];
+            isOneToOne: false;
+            referencedRelation: 'journals';
+            referencedColumns: ['id'];
+          },
+        ];
+      };
+      elements: {
+        Row: {
+          id: string;
+          page_id: string;
+          user_id: string | null;
+          type: ElementTypeDb;
+          content: Json;
+          position_x: number;
+          position_y: number;
+          width: number;
+          height: number;
+          rotation: number;
+          z_index: number;
+          created_at: string;
+          updated_at: string;
+        };
+        ComputedFields: never;
+        Insert: {
+          id?: string;
+          page_id: string;
+          user_id?: string | null;
+          type: ElementTypeDb;
+          content?: Json;
+          position_x: number;
+          position_y: number;
+          width: number;
+          height: number;
+          rotation?: number;
+          z_index?: number;
+          created_at?: string;
+          updated_at?: string;
+        };
+        Update: {
+          id?: string;
+          page_id?: string;
+          user_id?: string | null;
+          type?: ElementTypeDb;
+          content?: Json;
+          position_x?: number;
+          position_y?: number;
+          width?: number;
+          height?: number;
+          rotation?: number;
+          z_index?: number;
+          created_at?: string;
+          updated_at?: string;
+        };
+        Relationships: [
+          {
+            foreignKeyName: 'elements_page_id_fkey';
+            columns: ['page_id'];
+            isOneToOne: false;
+            referencedRelation: 'pages';
+            referencedColumns: ['id'];
+          },
+          {
+            foreignKeyName: 'elements_user_id_fkey';
+            columns: ['user_id'];
+            isOneToOne: false;
+            referencedRelation: 'profiles';
+            referencedColumns: ['id'];
+          },
+        ];
+      };
+      element_history: {
+        Row: {
+          id: string;
+          element_id: string;
+          user_id: string | null;
+          previous_data: Json;
+          created_at: string;
+        };
+        ComputedFields: never;
+        Insert: {
+          id?: string;
+          element_id: string;
+          user_id?: string | null;
+          previous_data: Json;
+          created_at?: string;
+        };
+        Update: {
+          id?: string;
+          element_id?: string;
+          user_id?: string | null;
+          previous_data?: Json;
+          created_at?: string;
+        };
+        Relationships: [
+          {
+            foreignKeyName: 'element_history_element_id_fkey';
+            columns: ['element_id'];
+            isOneToOne: false;
+            referencedRelation: 'elements';
+            referencedColumns: ['id'];
+          },
+        ];
+      };
+      journal_settings: {
+        Row: {
+          id: string;
+          journal_id: string;
+          allow_collaboration: boolean;
+          can_edit_others: boolean;
+          can_delete_others: boolean;
+          created_at: string;
+          updated_at: string;
+        };
+        ComputedFields: never;
+        Insert: {
+          id?: string;
+          journal_id: string;
+          allow_collaboration?: boolean;
+          can_edit_others?: boolean;
+          can_delete_others?: boolean;
+          created_at?: string;
+          updated_at?: string;
+        };
+        Update: {
+          id?: string;
+          journal_id?: string;
+          allow_collaboration?: boolean;
+          can_edit_others?: boolean;
+          can_delete_others?: boolean;
+          created_at?: string;
+          updated_at?: string;
+        };
+        Relationships: [
+          {
+            foreignKeyName: 'journal_settings_journal_id_fkey';
+            columns: ['journal_id'];
+            isOneToOne: true;
+            referencedRelation: 'journals';
+            referencedColumns: ['id'];
+          },
+        ];
+      };
+    };
+    Views: {
+      [_ in never]: never;
+    };
+    Functions: {
+      share_journal_by_email: {
+        Args: {
+          target_journal_id: string;
+          target_email: string;
+          target_role?: string;
+          edit_others?: boolean;
+          delete_others?: boolean;
+        };
+        Returns: {
+          user_id: string;
+          full_name: string;
+          email: string;
+          avatar_url: string | null;
+          role: string;
+          joined_at: string;
+        }[];
+      };
+    };
+    Enums: {
+      [_ in never]: never;
+    };
+    CompositeTypes: {
+      [_ in never]: never;
+    };
+  };
+};
+
+export type ProfileRow = Database['public']['Tables']['profiles']['Row'];
+export type JournalDbRow = Database['public']['Tables']['journals']['Row'];
+export type JournalMemberRow = Database['public']['Tables']['journal_members']['Row'];
+export type PageDbRow = Database['public']['Tables']['pages']['Row'];
+export type ElementDbRow = Database['public']['Tables']['elements']['Row'];
+export type ElementHistoryRow = Database['public']['Tables']['element_history']['Row'];
+export type JournalSettingsRow = Database['public']['Tables']['journal_settings']['Row'];

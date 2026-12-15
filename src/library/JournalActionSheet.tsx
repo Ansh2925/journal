@@ -11,6 +11,7 @@ import {
   View,
 } from 'react-native';
 import { Journal, JournalCollaborator } from '@/document/types';
+import { isSupabaseConfigured } from '@/lib/supabase';
 import {
   getEffectivePermissions,
   isJournalOwner,
@@ -30,6 +31,12 @@ interface JournalActionSheetProps {
     journalId: string,
     collaborators: JournalCollaborator[]
   ) => Promise<void>;
+  onInviteByEmail?: (
+    journalId: string,
+    email: string,
+    role: 'editor' | 'viewer'
+  ) => Promise<JournalCollaborator | null>;
+  onRemoveMember?: (journalId: string, memberId: string) => Promise<void>;
   onDuplicate: (journalId: string) => Promise<void>;
   onDelete: (journalId: string) => Promise<void>;
   onLeave: (journalId: string) => Promise<void>;
@@ -45,6 +52,8 @@ export function JournalActionSheet({
   onRename,
   onChangeCover,
   onSaveCollaborators,
+  onInviteByEmail,
+  onRemoveMember,
   onDuplicate,
   onDelete,
   onLeave,
@@ -53,17 +62,21 @@ export function JournalActionSheet({
   const [renameText, setRenameText] = useState('');
   const [newCollabName, setNewCollabName] = useState('');
   const [newCollabRole, setNewCollabRole] = useState<'editor' | 'viewer'>('editor');
+  const [sharingError, setSharingError] = useState<string | null>(null);
+  const [isUpdatingShare, setIsUpdatingShare] = useState(false);
 
   if (!journal) return null;
 
   const isOwner = isJournalOwner(journal, currentUserId);
   const permissions = getEffectivePermissions(journal, currentUserId);
   const collaborators = journal.collaborators ?? [];
+  const useRemoteInvite = isSupabaseConfigured() && Boolean(onInviteByEmail);
 
   const resetAndClose = () => {
     setMode('menu');
     setRenameText('');
     setNewCollabName('');
+    setSharingError(null);
     onClose();
   };
 
@@ -105,7 +118,24 @@ export function JournalActionSheet({
 
   const handleAddCollaborator = async () => {
     const clean = newCollabName.trim();
-    if (!clean) return;
+    if (!clean || isUpdatingShare) return;
+    setSharingError(null);
+
+    if (useRemoteInvite && onInviteByEmail) {
+      setIsUpdatingShare(true);
+      try {
+        await onInviteByEmail(journal.id, clean.toLowerCase(), newCollabRole);
+        setNewCollabName('');
+      } catch (err) {
+        setSharingError(
+          err instanceof Error ? err.message : 'Unable to invite collaborator.'
+        );
+      } finally {
+        setIsUpdatingShare(false);
+      }
+      return;
+    }
+
     const exists = collaborators.some(
       (c) => c.name.toLowerCase() === clean.toLowerCase()
     );
@@ -129,6 +159,20 @@ export function JournalActionSheet({
   };
 
   const handleRemoveCollaborator = async (collabId: string) => {
+    setSharingError(null);
+    if (useRemoteInvite && onRemoveMember) {
+      setIsUpdatingShare(true);
+      try {
+        await onRemoveMember(journal.id, collabId);
+      } catch (err) {
+        setSharingError(
+          err instanceof Error ? err.message : 'Unable to remove collaborator.'
+        );
+      } finally {
+        setIsUpdatingShare(false);
+      }
+      return;
+    }
     const next = collaborators.filter((c) => c.id !== collabId);
     await onSaveCollaborators(journal.id, next);
   };
@@ -302,13 +346,20 @@ export function JournalActionSheet({
 
           {mode === 'sharing' && isOwner && permissions.canManageSharing ? (
             <View style={styles.panelBody}>
-              <Text style={styles.fieldLabel}>Add Collaborator</Text>
+              <Text style={styles.fieldLabel}>
+                {useRemoteInvite ? 'Invite Collaborator by Email' : 'Add Collaborator'}
+              </Text>
               <View style={styles.addRow}>
                 <TextInput
                   value={newCollabName}
-                  onChangeText={setNewCollabName}
-                  placeholder="Friend name..."
+                  onChangeText={(value) => {
+                    setNewCollabName(value);
+                    setSharingError(null);
+                  }}
+                  placeholder={useRemoteInvite ? 'friend@example.com' : 'Friend name...'}
                   placeholderTextColor={DIARY_THEME.inkMuted}
+                  keyboardType={useRemoteInvite ? 'email-address' : 'default'}
+                  autoCapitalize={useRemoteInvite ? 'none' : 'words'}
                   style={[styles.input, { flex: 1 }]}
                 />
                 <Pressable
@@ -322,12 +373,16 @@ export function JournalActionSheet({
                   </Text>
                 </Pressable>
                 <Pressable
+                  disabled={isUpdatingShare}
                   onPress={() => void handleAddCollaborator()}
-                  style={styles.addBtn}
+                  style={[styles.addBtn, isUpdatingShare && { opacity: 0.6 }]}
                 >
                   <Ionicons name="add" size={18} color="#FFFFFF" />
                 </Pressable>
               </View>
+              {sharingError ? (
+                <Text style={styles.sharingErrorText}>{sharingError}</Text>
+              ) : null}
 
               <ScrollView style={styles.collabScroll}>
                 {collaborators.length === 0 ? (
@@ -548,6 +603,11 @@ const styles = StyleSheet.create({
     backgroundColor: '#B58E76',
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  sharingErrorText: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: DIARY_THEME.accentDanger,
   },
   collabScroll: {
     maxHeight: 190,

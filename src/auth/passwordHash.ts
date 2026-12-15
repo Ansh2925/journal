@@ -44,7 +44,7 @@ function utf8ToBytes(str: string): number[] {
   return bytes;
 }
 
-export function sha256Hex(message: string): string {
+function sha256Words(message: string): number[] {
   const bytes = utf8ToBytes(message);
   const bitLen = bytes.length * 8;
 
@@ -115,7 +115,48 @@ export function sha256Hex(message: string): string {
     H[7] = (H[7] + h) | 0;
   }
 
-  return H.map((val) => (val >>> 0).toString(16).padStart(8, '0')).join('');
+  return H;
+}
+
+export function sha256Hex(message: string): string {
+  return sha256Words(message)
+    .map((val) => (val >>> 0).toString(16).padStart(8, '0'))
+    .join('');
+}
+
+const BASE64_URL_CHARS =
+  'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
+
+export function sha256Base64Url(message: string): string {
+  const words = sha256Words(message);
+  const bytes: number[] = [];
+  for (const word of words) {
+    bytes.push(
+      (word >>> 24) & 0xff,
+      (word >>> 16) & 0xff,
+      (word >>> 8) & 0xff,
+      word & 0xff
+    );
+  }
+
+  let output = '';
+  for (let i = 0; i < bytes.length; i += 3) {
+    const b0 = bytes[i];
+    const hasB1 = i + 1 < bytes.length;
+    const hasB2 = i + 2 < bytes.length;
+    const b1 = hasB1 ? bytes[i + 1] : 0;
+    const b2 = hasB2 ? bytes[i + 2] : 0;
+
+    output += BASE64_URL_CHARS[b0 >> 2];
+    output += BASE64_URL_CHARS[((b0 & 0x03) << 4) | (b1 >> 4)];
+    if (hasB1) {
+      output += BASE64_URL_CHARS[((b1 & 0x0f) << 2) | (b2 >> 6)];
+    }
+    if (hasB2) {
+      output += BASE64_URL_CHARS[b2 & 0x3f];
+    }
+  }
+  return output;
 }
 
 export function generateSalt(): string {

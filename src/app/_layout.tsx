@@ -4,20 +4,16 @@ import React, { useEffect } from 'react';
 import { StyleSheet, View } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
+import { AuthProvider } from '@/contexts/AuthContext';
 import { useAuthStore } from '@/store/useAuthStore';
 import { useLibraryStore } from '@/store/useLibraryStore';
 import { DIARY_THEME } from '@/theme/diaryTheme';
 
-export default function RootLayout() {
+function RootNavigator() {
   const user = useAuthStore((state) => state.user);
   const isHydrated = useAuthStore((state) => state.isHydrated);
-  const hydrateSession = useAuthStore((state) => state.hydrateSession);
   const loadLibrary = useLibraryStore((state) => state.loadLibrary);
   const segments = useSegments();
-
-  useEffect(() => {
-    void hydrateSession();
-  }, [hydrateSession]);
 
   useEffect(() => {
     if (!isHydrated || !user) return;
@@ -61,6 +57,13 @@ export default function RootLayout() {
           <Stack.Screen name="journal/[journalId]" />
           <Stack.Screen name="editor/[pageId]" />
           <Stack.Screen
+            name="settings"
+            options={{
+              animation: 'slide_from_right',
+              contentStyle: { backgroundColor: '#F3F4F6' },
+            }}
+          />
+          <Stack.Screen
             name="assets"
             options={{ presentation: 'modal', animation: 'slide_from_bottom' }}
           />
@@ -69,6 +72,14 @@ export default function RootLayout() {
         {!isHydrated ? <View style={styles.creamBootOverlay} /> : null}
       </SafeAreaProvider>
     </GestureHandlerRootView>
+  );
+}
+
+export default function RootLayout() {
+  return (
+    <AuthProvider>
+      <RootNavigator />
+    </AuthProvider>
   );
 }
 

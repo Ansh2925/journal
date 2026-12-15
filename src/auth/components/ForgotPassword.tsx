@@ -9,6 +9,7 @@ import {
   View,
 } from 'react-native';
 import { validateEmail, validatePassword } from '@/auth/passwordHash';
+import { isSupabaseConfigured } from '@/lib/supabase';
 import { AUTH_PALETTE } from './BlankIntro';
 
 interface ForgotPasswordProps {
@@ -16,7 +17,7 @@ interface ForgotPasswordProps {
   serverError: string | null;
   onSubmitReset: (params: {
     email: string;
-    newPassword: string;
+    newPassword?: string;
   }) => Promise<boolean>;
   onBackToLogin: () => void;
   onClearServerError: () => void;
@@ -34,6 +35,7 @@ export function ForgotPassword({
   const [confirmPassword, setConfirmPassword] = useState('');
   const [localError, setLocalError] = useState<string | null>(null);
   const [successNotice, setSuccessNotice] = useState(false);
+  const isRemoteBackend = isSupabaseConfigured();
 
   const errorMessage = localError ?? serverError;
 
@@ -48,20 +50,22 @@ export function ForgotPassword({
       return;
     }
 
-    const passErr = validatePassword(newPassword);
-    if (passErr) {
-      setLocalError(passErr);
-      return;
-    }
+    if (!isRemoteBackend) {
+      const passErr = validatePassword(newPassword);
+      if (passErr) {
+        setLocalError(passErr);
+        return;
+      }
 
-    if (newPassword !== confirmPassword) {
-      setLocalError('Passwords do not match.');
-      return;
+      if (newPassword !== confirmPassword) {
+        setLocalError('Passwords do not match.');
+        return;
+      }
     }
 
     const ok = await onSubmitReset({
       email: email.trim().toLowerCase(),
-      newPassword,
+      newPassword: isRemoteBackend ? undefined : newPassword,
     });
     if (ok) {
       setSuccessNotice(true);
@@ -73,7 +77,9 @@ export function ForgotPassword({
       <Text style={styles.eyebrow}>Account recovery</Text>
       <Text style={styles.heading}>Reset Password</Text>
       <Text style={styles.subtitle}>
-        Enter your account email and choose a new password for this device.
+        {isRemoteBackend
+          ? 'Enter your account email and we will send you a password reset link.'
+          : 'Enter your account email and choose a new password for this device.'}
       </Text>
 
       {errorMessage ? (
@@ -87,7 +93,9 @@ export function ForgotPassword({
         <View style={styles.successBox}>
           <Ionicons name="checkmark-circle-outline" size={16} color="#3D6B4F" />
           <Text style={styles.successText}>
-            Password updated. You can log in now.
+            {isRemoteBackend
+              ? 'Password reset email sent. Check your inbox.'
+              : 'Password updated. You can log in now.'}
           </Text>
         </View>
       ) : null}
@@ -108,37 +116,41 @@ export function ForgotPassword({
         />
       </View>
 
-      <View style={styles.fieldGroup}>
-        <Text style={styles.label}>New Password</Text>
-        <TextInput
-          value={newPassword}
-          onChangeText={(v) => {
-            setNewPassword(v);
-            setLocalError(null);
-          }}
-          placeholder="At least 6 characters"
-          placeholderTextColor="#B0A299"
-          secureTextEntry
-          autoCapitalize="none"
-          style={styles.input}
-        />
-      </View>
+      {!isRemoteBackend ? (
+        <>
+          <View style={styles.fieldGroup}>
+            <Text style={styles.label}>New Password</Text>
+            <TextInput
+              value={newPassword}
+              onChangeText={(v) => {
+                setNewPassword(v);
+                setLocalError(null);
+              }}
+              placeholder="At least 6 characters"
+              placeholderTextColor="#B0A299"
+              secureTextEntry
+              autoCapitalize="none"
+              style={styles.input}
+            />
+          </View>
 
-      <View style={styles.fieldGroup}>
-        <Text style={styles.label}>Confirm New Password</Text>
-        <TextInput
-          value={confirmPassword}
-          onChangeText={(v) => {
-            setConfirmPassword(v);
-            setLocalError(null);
-          }}
-          placeholder="Re-enter password"
-          placeholderTextColor="#B0A299"
-          secureTextEntry
-          autoCapitalize="none"
-          style={styles.input}
-        />
-      </View>
+          <View style={styles.fieldGroup}>
+            <Text style={styles.label}>Confirm New Password</Text>
+            <TextInput
+              value={confirmPassword}
+              onChangeText={(v) => {
+                setConfirmPassword(v);
+                setLocalError(null);
+              }}
+              placeholder="Re-enter password"
+              placeholderTextColor="#B0A299"
+              secureTextEntry
+              autoCapitalize="none"
+              style={styles.input}
+            />
+          </View>
+        </>
+      ) : null}
 
       <Pressable
         onPress={() => void handleReset()}
@@ -148,7 +160,9 @@ export function ForgotPassword({
         {isSubmitting ? (
           <ActivityIndicator size="small" color={AUTH_PALETTE.white} />
         ) : (
-          <Text style={styles.primaryBtnText}>Update Password</Text>
+          <Text style={styles.primaryBtnText}>
+            {isRemoteBackend ? 'Send Reset Email' : 'Update Password'}
+          </Text>
         )}
       </Pressable>
 

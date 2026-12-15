@@ -77,10 +77,26 @@ export interface JournalPermissions {
   canDelete: boolean;
 }
 
+export type AppearancePreference = 'light' | 'dark' | 'system';
+
+export interface UserPreferences {
+  appearance: AppearancePreference;
+  dailyReminderEnabled: boolean;
+  weeklyDigestEnabled: boolean;
+  autoLocalBackup: boolean;
+}
+
 export interface UserProfile {
   id: string;
   displayName: string;
   avatarColor: string;
+  avatarUri?: string;
+}
+
+export interface JournalSharingPermissions {
+  allowCollaboration: boolean;
+  allowEditOthers: boolean;
+  allowDeleteOthers: boolean;
 }
 
 export interface Journal {
@@ -100,6 +116,7 @@ export interface Journal {
   sharedBy?: JournalUserRef;
   collaborators?: JournalCollaborator[];
   permissions?: JournalPermissions;
+  sharingPermissions?: JournalSharingPermissions;
   createdAt: number;
   updatedAt: number;
 }
@@ -293,7 +310,8 @@ export type StickerCategory =
   | 'party'
   | 'fashion'
   | 'text'
-  | 'activities';
+  | 'activities'
+  | 'alphabets';
 
 export interface StickerCollection {
   id: string;
