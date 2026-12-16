@@ -24,7 +24,7 @@ import Animated, {
 } from 'react-native-reanimated';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { useSkiaImageMap } from '@/canvas/useSkiaImageMap';
+import { preloadJournalAssets, useSkiaImageMap } from '@/canvas/useSkiaImageMap';
 import { RemoteLiveStroke } from '@/canvas/SkiaPageCanvas';
 import {
   INK_COLOR_PALETTE,
@@ -132,6 +132,7 @@ export default function JournalPageEditorScreen() {
   const closeEditor = useEditorStore((state) => state.closeEditor);
 
   const assets = useLibraryStore((state) => state.assets);
+  const pagesByJournal = useLibraryStore((state) => state.pagesByJournal);
   const userProfile = useLibraryStore((state) => state.userProfile);
   const journals = useLibraryStore((state) => state.journals);
   const loadAssets = useLibraryStore((state) => state.loadAssets);
@@ -341,6 +342,25 @@ export default function JournalPageEditorScreen() {
   }, [assets]);
 
   const imagesByAssetId = useSkiaImageMap(activePage, assetsById);
+
+  useEffect(() => {
+    if (!activePage) return;
+    const siblingPages = pagesByJournal[activePage.journalId] ?? [];
+    if (siblingPages.length <= 1) return;
+    const currentIndex = siblingPages.findIndex((p) => p.id === activePage.id);
+    const adjacentPages = siblingPages.filter((_, idx) => idx !== currentIndex);
+    const priorityOffset =
+      currentIndex >= 0
+        ? adjacentPages.findIndex((p) => {
+            const origIdx = siblingPages.findIndex((s) => s.id === p.id);
+            return Math.abs(origIdx - currentIndex) === 1;
+          })
+        : 0;
+    return preloadJournalAssets(adjacentPages, assetsById, {
+      priorityPageIndex: Math.max(0, priorityOffset),
+      maxPages: 4,
+    });
+  }, [activePage, assetsById, pagesByJournal]);
 
   const selectedObject = useMemo(() => {
     if (!activePage || !selectedObjectId) return null;

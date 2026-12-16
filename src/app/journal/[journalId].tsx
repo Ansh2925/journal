@@ -1,6 +1,6 @@
 import { Ionicons } from '@expo/vector-icons';
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
-import React, { useCallback, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -14,6 +14,7 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { SkiaPagePreview } from '@/canvas/SkiaPagePreview';
+import { preloadJournalAssets } from '@/canvas/useSkiaImageMap';
 import { LOGICAL_PAGE_DIMENSIONS } from '@/document/constants';
 import { PAGE_TEMPLATES } from '@/document/templates';
 import { LocalAsset } from '@/document/types';
@@ -79,6 +80,14 @@ export default function JournalPageViewerScreen() {
   );
 
   const currentPage = pages[activeIndex] ?? pages[0];
+
+  useEffect(() => {
+    if (pages.length === 0) return;
+    return preloadJournalAssets(pages, assetsById, {
+      priorityPageIndex: activeIndex,
+      maxPages: 5,
+    });
+  }, [activeIndex, assetsById, pages]);
 
   async function handleAddPage(templateId?: string) {
     if (!journalId) return;
