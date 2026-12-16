@@ -16,7 +16,7 @@ import { createPhotoObject, createStickerObject } from '@/document/factories';
 import { STICKER_CATALOG } from '@/document/stickers';
 import { LocalAsset } from '@/document/types';
 import { StickerBrowser } from '@/editor/StickerBrowser';
-import { resolveAssetUri } from '@/storage/assetManager';
+import { buildPhotoStoragePath, resolveAssetUri } from '@/storage/assetManager';
 import { useEditorStore } from '@/store/useEditorStore';
 import { useLibraryStore } from '@/store/useLibraryStore';
 import { DIARY_THEME } from '@/theme/diaryTheme';
@@ -101,7 +101,14 @@ export default function StickerAndAssetLibraryScreen() {
           saved.id,
           saved.width,
           saved.height,
-          activePage.objects.length + 1
+          activePage.objects.length + 1,
+          {
+            storagePath: buildPhotoStoragePath(
+              targetJournalId,
+              saved.id,
+              saved.relativePath
+            ),
+          }
         )
       );
       router.back();
@@ -115,7 +122,14 @@ export default function StickerAndAssetLibraryScreen() {
           asset.id,
           asset.width,
           asset.height,
-          activePage.objects.length + 1
+          activePage.objects.length + 1,
+          {
+            storagePath: buildPhotoStoragePath(
+              asset.journalId,
+              asset.id,
+              asset.relativePath
+            ),
+          }
         )
       );
       router.back();

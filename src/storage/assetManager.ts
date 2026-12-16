@@ -15,7 +15,7 @@ interface AssetRow {
   created_at: number;
 }
 
-const ROOT_ASSET_FOLDER = 'journal-assets';
+export const ROOT_ASSET_FOLDER = 'journal-assets';
 
 function rowToAsset(row: AssetRow): LocalAsset {
   return {
@@ -42,15 +42,90 @@ function getExtensionFromUri(uri: string, mimeType?: string): string {
   return 'jpg';
 }
 
-function ensureJournalAssetDirectory(journalId: string): Directory {
+export function getPhotoFileName(
+  assetId: string,
+  relativePathOrExt?: string
+): string {
+  if (relativePathOrExt) {
+    const trimmed = relativePathOrExt.trim();
+    if (trimmed.includes('/') || trimmed.includes('.')) {
+      const base = trimmed.split('/').pop();
+      if (base && base.includes('.')) {
+        return base;
+      }
+    } else if (/^[a-z0-9]+$/i.test(trimmed)) {
+      return `${assetId}.${trimmed.toLowerCase()}`;
+    }
+  }
+  return `${assetId}.jpg`;
+}
+
+export function buildPhotoStoragePath(
+  journalId: string,
+  assetId: string,
+  relativePathOrExt?: string
+): string {
+  return `${journalId}/${getPhotoFileName(assetId, relativePathOrExt)}`;
+}
+
+export function buildLocalAssetRelativePath(
+  journalId: string,
+  fileName: string
+): string {
+  return `${ROOT_ASSET_FOLDER}/${journalId}/${fileName}`;
+}
+
+export function inferMimeTypeFromFileName(fileName: string): string {
+  const ext = fileName.split('.').pop()?.toLowerCase();
+  if (ext === 'png') return 'image/png';
+  if (ext === 'webp') return 'image/webp';
+  return 'image/jpeg';
+}
+
+export function ensureJournalAssetDirectory(journalId: string): Directory {
   const dir = new Directory(Paths.document, ROOT_ASSET_FOLDER, journalId);
   dir.create({ intermediates: true, idempotent: true });
   return dir;
 }
 
+export function hasLocalAssetFile(asset: Pick<LocalAsset, 'relativePath'>): boolean {
+  if (!asset.relativePath) return false;
+  try {
+    return new File(Paths.document, asset.relativePath).exists;
+  } catch {
+    return false;
+  }
+}
+
 export function resolveAssetUri(asset: Pick<LocalAsset, 'relativePath'>): string {
   const file = new File(Paths.document, asset.relativePath);
   return file.uri;
+}
+
+export async function upsertLocalAsset(asset: LocalAsset): Promise<void> {
+  const db = await getDatabase();
+  await db.runAsync(
+    `INSERT INTO local_assets (
+      id, journal_id, kind, relative_path, mime_type, width, height, byte_size, created_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT(id) DO UPDATE SET
+      journal_id = excluded.journal_id,
+      kind = excluded.kind,
+      relative_path = excluded.relative_path,
+      mime_type = excluded.mime_type,
+      width = excluded.width,
+      height = excluded.height,
+      byte_size = excluded.byte_size`,
+    asset.id,
+    asset.journalId,
+    asset.kind,
+    asset.relativePath,
+    asset.mimeType,
+    asset.width,
+    asset.height,
+    asset.byteSize,
+    asset.createdAt
+  );
 }
 
 export async function importLocalImageAsset(params: {
@@ -89,21 +164,7 @@ export async function importLocalImageAsset(params: {
     createdAt: Date.now(),
   };
 
-  const db = await getDatabase();
-  await db.runAsync(
-    `INSERT INTO local_assets (
-      id, journal_id, kind, relative_path, mime_type, width, height, byte_size, created_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-    asset.id,
-    asset.journalId,
-    asset.kind,
-    asset.relativePath,
-    asset.mimeType,
-    asset.width,
-    asset.height,
-    asset.byteSize,
-    asset.createdAt
-  );
+  await upsertLocalAsset(asset);
 
   return asset;
 }

@@ -75,6 +75,7 @@ import { LayerPanel } from '@/editor/LayerPanel';
 import { StickerBrowser } from '@/editor/StickerBrowser';
 import { TextFormattingToolbar } from '@/editor/TextFormattingToolbar';
 import { useJournalEditorSync } from '@/hooks/useJournalEditorSync';
+import { buildPhotoStoragePath } from '@/storage/assetManager';
 import { useEditorStore } from '@/store/useEditorStore';
 import { useLibraryStore } from '@/store/useLibraryStore';
 import { DIARY_THEME } from '@/theme/diaryTheme';
@@ -915,7 +916,14 @@ export default function JournalPageEditorScreen() {
         localAsset.id,
         localAsset.width,
         localAsset.height,
-        activePage.objects.length + 1
+        activePage.objects.length + 1,
+        {
+          storagePath: buildPhotoStoragePath(
+            activePage.journalId,
+            localAsset.id,
+            localAsset.relativePath
+          ),
+        }
       )
     );
   }

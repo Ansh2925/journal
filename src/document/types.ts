@@ -158,6 +158,8 @@ export interface TextObjectContent {
 
 export interface PhotoObjectContent {
   assetId: string;
+  /** Canonical remote path in Supabase Storage (`<journalId>/<assetId>.<ext>`). */
+  storagePath?: string;
   sourceWidth: number;
   sourceHeight: number;
   crop: NormalizedCropRect;

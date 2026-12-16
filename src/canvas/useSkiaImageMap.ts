@@ -4,7 +4,8 @@ import { Image } from 'react-native';
 import { getStickerImageSource } from '@/stickers/stickerModules';
 import { resolveStickerId } from '@/document/stickers';
 import { JournalPage, LocalAsset } from '@/document/types';
-import { resolveAssetUri } from '@/storage/assetManager';
+import { resolveOrHydratePhotoAsset } from '@/services/assetHydrationService';
+import { hasLocalAssetFile, resolveAssetUri } from '@/storage/assetManager';
 
 const MAX_CACHE_ENTRIES = 120;
 const skiaImageCache = new Map<string, SkImage>();
@@ -19,6 +20,19 @@ function setCachedImage(key: string, image: SkImage): void {
 
 export function getStickerCacheKey(stickerId: string): string {
   return `sticker:${resolveStickerId(stickerId)}`;
+}
+
+interface PhotoHydrationMeta {
+  assetId: string;
+  storagePath?: string;
+  width: number;
+  height: number;
+}
+
+async function decodeLocalAssetToSkImage(asset: LocalAsset): Promise<SkImage | null> {
+  const uri = resolveAssetUri(asset);
+  const data = await Skia.Data.fromURI(uri);
+  return Skia.Image.MakeImageFromEncoded(data);
 }
 
 export function useSkiaImageMap(
@@ -41,15 +55,20 @@ export function useSkiaImageMap(
     return initial;
   });
 
-  const photoAssetIds = page
-    ? Array.from(
-        new Set(
-          page.objects
-            .filter((obj) => obj.objectType === 'photo')
-            .map((obj) => obj.content.assetId)
-        )
-      )
-    : [];
+  const photoMetaById = new Map<string, PhotoHydrationMeta>();
+  if (page) {
+    for (const obj of page.objects) {
+      if (obj.objectType === 'photo' && !photoMetaById.has(obj.content.assetId)) {
+        photoMetaById.set(obj.content.assetId, {
+          assetId: obj.content.assetId,
+          storagePath: obj.content.storagePath,
+          width: obj.content.sourceWidth,
+          height: obj.content.sourceHeight,
+        });
+      }
+    }
+  }
+  const photoAssetIds = Array.from(photoMetaById.keys());
 
   const stickerIds = page
     ? Array.from(
@@ -62,42 +81,60 @@ export function useSkiaImageMap(
     : [];
 
   const cacheKey = [
-    ...photoAssetIds.map((id) => `${id}:${assetsById[id]?.relativePath ?? ''}`),
+    page?.journalId ?? '',
+    ...photoAssetIds.map((id) => {
+      const meta = photoMetaById.get(id);
+      return `${id}:${assetsById[id]?.relativePath ?? ''}:${meta?.storagePath ?? ''}`;
+    }),
     ...stickerIds.map((id) => `sticker:${id}`),
   ].join('|');
 
   useEffect(() => {
     let cancelled = false;
+    const journalId = page?.journalId ?? '';
+
+    function commitLoadedEntries(entries: [string, SkImage][]): void {
+      if (cancelled || entries.length === 0) return;
+      setImagesByKey((prev) => {
+        const next = { ...prev };
+        for (const [id, img] of entries) {
+          next[id] = img;
+        }
+        return next;
+      });
+    }
 
     async function loadMissingImages() {
-      const entries: [string, SkImage][] = [];
+      const immediateEntries: [string, SkImage][] = [];
+      const remoteAssetIds: string[] = [];
 
       for (const assetId of photoAssetIds) {
         const cached = skiaImageCache.get(assetId);
         if (cached) {
-          if (!imagesByKey[assetId]) entries.push([assetId, cached]);
+          if (!imagesByKey[assetId]) immediateEntries.push([assetId, cached]);
           continue;
         }
-        const asset = assetsById[assetId];
-        if (!asset) continue;
-        try {
-          const uri = resolveAssetUri(asset);
-          const data = await Skia.Data.fromURI(uri);
-          const decoded = Skia.Image.MakeImageFromEncoded(data);
-          if (decoded) {
-            setCachedImage(assetId, decoded);
-            entries.push([assetId, decoded]);
+        const localAsset = assetsById[assetId];
+        if (localAsset && hasLocalAssetFile(localAsset)) {
+          try {
+            const decoded = await decodeLocalAssetToSkImage(localAsset);
+            if (decoded) {
+              setCachedImage(assetId, decoded);
+              immediateEntries.push([assetId, decoded]);
+              continue;
+            }
+          } catch {
+            // Fall through to remote hydration if local decode fails
           }
-        } catch {
-          // Ignore unreadable local images cleanly
         }
+        remoteAssetIds.push(assetId);
       }
 
       for (const stickerId of stickerIds) {
         const key = getStickerCacheKey(stickerId);
         const cached = skiaImageCache.get(key);
         if (cached) {
-          if (!imagesByKey[key]) entries.push([key, cached]);
+          if (!imagesByKey[key]) immediateEntries.push([key, cached]);
           continue;
         }
         const source = getStickerImageSource(stickerId);
@@ -109,22 +146,42 @@ export function useSkiaImageMap(
           const decoded = Skia.Image.MakeImageFromEncoded(data);
           if (decoded) {
             setCachedImage(key, decoded);
-            entries.push([key, decoded]);
+            immediateEntries.push([key, decoded]);
           }
         } catch {
           // Gracefully degrade if bundled sticker fails to decode
         }
       }
 
-      if (!cancelled && entries.length > 0) {
-        setImagesByKey((prev) => {
-          const next = { ...prev };
-          for (const [id, img] of entries) {
-            next[id] = img;
+      commitLoadedEntries(immediateEntries);
+
+      if (!journalId || remoteAssetIds.length === 0) return;
+
+      await Promise.all(
+        remoteAssetIds.map(async (assetId) => {
+          const meta = photoMetaById.get(assetId);
+          const hydrated = await resolveOrHydratePhotoAsset(
+            {
+              journalId,
+              assetId,
+              storagePath: meta?.storagePath,
+              width: meta?.width,
+              height: meta?.height,
+            },
+            assetsById[assetId]
+          );
+          if (!hydrated || cancelled) return;
+          try {
+            const decoded = await decodeLocalAssetToSkImage(hydrated);
+            if (decoded) {
+              setCachedImage(assetId, decoded);
+              commitLoadedEntries([[assetId, decoded]]);
+            }
+          } catch {
+            // Ignore unreadable hydrated images cleanly
           }
-          return next;
-        });
-      }
+        })
+      );
     }
 
     void loadMissingImages();

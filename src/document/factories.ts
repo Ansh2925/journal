@@ -229,7 +229,8 @@ export function createPhotoObject(
   assetId: string,
   sourceWidth: number,
   sourceHeight: number,
-  layerOrder: number
+  layerOrder: number,
+  options?: { storagePath?: string }
 ): PhotoObject {
   const aspect = sourceHeight > 0 ? sourceWidth / sourceHeight : 1;
   const targetWidth = 460;
@@ -245,6 +246,7 @@ export function createPhotoObject(
     opacity: 1,
     content: {
       assetId,
+      ...(options?.storagePath ? { storagePath: options.storagePath } : {}),
       sourceWidth,
       sourceHeight,
       crop: { x: 0, y: 0, width: 1, height: 1 },

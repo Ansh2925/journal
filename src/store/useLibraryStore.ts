@@ -34,6 +34,7 @@ import { uploadImageToBucket } from '@/services/storageService';
 import { isUuid } from '@/services/retry';
 import {
   deleteLocalAsset,
+  getPhotoFileName,
   importLocalImageAsset,
   listLocalAssets,
 } from '@/storage/assetManager';
@@ -104,6 +105,7 @@ interface LibraryState {
     height: number;
     mimeType?: string;
   }) => Promise<LocalAsset>;
+  registerHydratedAsset: (asset: LocalAsset) => void;
   removeAsset: (assetId: string) => Promise<void>;
 }
 
@@ -643,12 +645,13 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
       isUuid(get().userProfile.id) &&
       isUuid(params.journalId)
     ) {
+      const fileName = getPhotoFileName(asset.id, asset.relativePath);
       void uploadImageToBucket({
         bucket: 'journal-images',
         ownerFolderId: params.journalId,
         localUri: params.sourceUri,
         mimeType: params.mimeType,
-        fileName: `${asset.id}.jpg`,
+        fileName,
       }).catch(() => {
         // Keep local asset working offline if remote upload fails transiently
       });
@@ -657,6 +660,18 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
       assets: [asset, ...state.assets],
     }));
     return asset;
+  },
+
+  registerHydratedAsset: (asset) => {
+    set((state) => {
+      const idx = state.assets.findIndex((item) => item.id === asset.id);
+      if (idx === -1) {
+        return { assets: [asset, ...state.assets] };
+      }
+      const next = [...state.assets];
+      next[idx] = asset;
+      return { assets: next };
+    });
   },
 
   removeAsset: async (assetId: string) => {
