@@ -1,8 +1,8 @@
 import { Ionicons } from '@expo/vector-icons';
+import { Image } from 'expo-image';
 import React, { useMemo, useState } from 'react';
 import {
   FlatList,
-  Image,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -10,7 +10,7 @@ import {
   TextInput,
   View,
 } from 'react-native';
-import { getStickerImageSource } from '@/stickers/stickerModules';
+import { getStickerThumbnailSource } from '@/stickers/stickerModules';
 import {
   filterCollections,
   getCollectionById,
@@ -31,7 +31,7 @@ interface StickerBrowserProps {
   showHeader?: boolean;
 }
 
-function CollectionCollageCard({
+const CollectionCollageCard = React.memo(function CollectionCollageCard({
   collection,
   onPress,
 }: {
@@ -39,10 +39,10 @@ function CollectionCollageCard({
   onPress: () => void;
 }) {
   const [heroId, s1, s2, s3] = collection.previewStickerIds;
-  const heroSrc = heroId ? getStickerImageSource(heroId) : undefined;
-  const src1 = s1 ? getStickerImageSource(s1) : undefined;
-  const src2 = s2 ? getStickerImageSource(s2) : undefined;
-  const src3 = s3 ? getStickerImageSource(s3) : undefined;
+  const heroSrc = heroId ? getStickerThumbnailSource(heroId) : undefined;
+  const src1 = s1 ? getStickerThumbnailSource(s1) : undefined;
+  const src2 = s2 ? getStickerThumbnailSource(s2) : undefined;
+  const src3 = s3 ? getStickerThumbnailSource(s3) : undefined;
 
   return (
     <Pressable
@@ -61,26 +61,42 @@ function CollectionCollageCard({
           <Image
             source={src1}
             style={[styles.cornerMini, styles.miniTL]}
-            resizeMode="contain"
+            contentFit="contain"
+            cachePolicy="memory-disk"
+            decodeFormat="argb"
+            recyclingKey={`${collection.id}:mini1:${s1}`}
           />
         ) : null}
         {src2 ? (
           <Image
             source={src2}
             style={[styles.cornerMini, styles.miniTR]}
-            resizeMode="contain"
+            contentFit="contain"
+            cachePolicy="memory-disk"
+            decodeFormat="argb"
+            recyclingKey={`${collection.id}:mini2:${s2}`}
           />
         ) : null}
         {src3 ? (
           <Image
             source={src3}
             style={[styles.cornerMini, styles.miniBR]}
-            resizeMode="contain"
+            contentFit="contain"
+            cachePolicy="memory-disk"
+            decodeFormat="argb"
+            recyclingKey={`${collection.id}:mini3:${s3}`}
           />
         ) : null}
 
         {heroSrc ? (
-          <Image source={heroSrc} style={styles.heroImg} resizeMode="contain" />
+          <Image
+            source={heroSrc}
+            style={styles.heroImg}
+            contentFit="contain"
+            cachePolicy="memory-disk"
+            decodeFormat="argb"
+            recyclingKey={`${collection.id}:hero:${heroId}`}
+          />
         ) : null}
       </View>
 
@@ -89,16 +105,16 @@ function CollectionCollageCard({
       </Text>
     </Pressable>
   );
-}
+});
 
-function StickerTile({
+const StickerTile = React.memo(function StickerTile({
   sticker,
   onPress,
 }: {
   sticker: StickerDefinition;
   onPress: () => void;
 }) {
-  const src = getStickerImageSource(sticker.id);
+  const src = getStickerThumbnailSource(sticker.id);
 
   return (
     <Pressable
@@ -107,7 +123,14 @@ function StickerTile({
     >
       <View style={styles.stickerImgBox}>
         {src ? (
-          <Image source={src} style={styles.stickerImg} resizeMode="contain" />
+          <Image
+            source={src}
+            style={styles.stickerImg}
+            contentFit="contain"
+            cachePolicy="memory-disk"
+            decodeFormat="argb"
+            recyclingKey={`sticker-thumb:${sticker.id}`}
+          />
         ) : (
           <Ionicons name="sparkles-outline" size={28} color={DIARY_THEME.inkMuted} />
         )}
@@ -117,7 +140,7 @@ function StickerTile({
       </Text>
     </Pressable>
   );
-}
+});
 
 export function StickerBrowser({
   onSelectSticker,

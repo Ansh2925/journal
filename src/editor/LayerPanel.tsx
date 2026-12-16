@@ -17,7 +17,7 @@ import Animated, {
   useAnimatedStyle,
   useSharedValue,
 } from 'react-native-reanimated';
-import { getStickerImageSource } from '@/stickers/stickerModules';
+import { getStickerThumbnailSource } from '@/stickers/stickerModules';
 import {
   getObjectDisplayLabel,
   getObjectsTopToBottom,
@@ -85,7 +85,7 @@ function LayerThumbnail({
   }
 
   if (object.objectType === 'sticker') {
-    const src = getStickerImageSource(object.content.stickerId);
+    const src = getStickerThumbnailSource(object.content.stickerId);
     return (
       <View style={[styles.thumbBox, { backgroundColor: '#FAF7F2' }]}>
         {src ? (
