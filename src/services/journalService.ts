@@ -6,7 +6,7 @@ import {
   ProfileRow,
 } from '@/types/database';
 import { dbRowToJournal, journalToDbInsert } from './mappers';
-import { withRetry } from './retry';
+import { isUuid, withRetry } from './retry';
 import { getSignedStorageUrl } from './storageService';
 
 export async function fetchAccessibleJournalsRemote(
@@ -106,6 +106,7 @@ export async function fetchJournalByIdRemote(
   journalId: string,
   currentUserId: string
 ): Promise<Journal | null> {
+  if (!isUuid(journalId)) return null;
   const client = requireSupabase();
   const { data: row, error } = await client
     .from('journals')
@@ -160,7 +161,16 @@ export async function createJournalRemote(
   ownerId: string
 ): Promise<Journal> {
   const client = requireSupabase();
-  const payload = journalToDbInsert(journal, ownerId);
+  let resolvedOwnerId = ownerId;
+  if (!isUuid(resolvedOwnerId)) {
+    const { data: authData } = await client.auth.getUser();
+    if (authData.user && isUuid(authData.user.id)) {
+      resolvedOwnerId = authData.user.id;
+    } else {
+      throw new Error('Please sign in with an active account to create a journal.');
+    }
+  }
+  const payload = journalToDbInsert(journal, resolvedOwnerId);
 
   const { data: row, error } = await client
     .from('journals')
@@ -182,6 +192,7 @@ export async function createJournalRemote(
 }
 
 export async function updateJournalRemote(journal: Journal): Promise<void> {
+  if (!isUuid(journal.id)) return;
   const client = requireSupabase();
   const payload = journalToDbInsert(journal, journal.ownerId ?? '');
   const { error } = await client
@@ -201,6 +212,7 @@ export async function updateJournalRemote(journal: Journal): Promise<void> {
 }
 
 export async function deleteJournalRemote(journalId: string): Promise<void> {
+  if (!isUuid(journalId)) return;
   const client = requireSupabase();
   const { error } = await client.from('journals').delete().eq('id', journalId);
   if (error) {
@@ -247,6 +259,7 @@ export async function removeJournalMemberRemote(
   journalId: string,
   memberUserId: string
 ): Promise<void> {
+  if (!isUuid(journalId) || !isUuid(memberUserId)) return;
   const client = requireSupabase();
   const { error } = await client
     .from('journal_members')
@@ -265,6 +278,7 @@ export async function updateJournalSettingsRemote(
     >
   >
 ): Promise<void> {
+  if (!isUuid(journalId)) return;
   const client = requireSupabase();
   const { error } = await client
     .from('journal_settings')

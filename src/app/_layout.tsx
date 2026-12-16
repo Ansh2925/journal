@@ -1,4 +1,10 @@
-import { router, Stack, useSegments } from 'expo-router';
+import {
+  Href,
+  router,
+  Stack,
+  useRootNavigationState,
+  useSegments,
+} from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import React, { useEffect } from 'react';
 import { StyleSheet, View } from 'react-native';
@@ -11,24 +17,26 @@ import { DIARY_THEME } from '@/theme/diaryTheme';
 
 function RootNavigator() {
   const user = useAuthStore((state) => state.user);
+  const userId = user?.id ?? null;
   const isHydrated = useAuthStore((state) => state.isHydrated);
   const loadLibrary = useLibraryStore((state) => state.loadLibrary);
   const segments = useSegments();
+  const rootNavigationState = useRootNavigationState();
 
   useEffect(() => {
-    if (!isHydrated || !user) return;
+    if (!isHydrated || !userId) return;
     void loadLibrary();
-  }, [isHydrated, loadLibrary, user]);
+  }, [isHydrated, loadLibrary, userId]);
 
   useEffect(() => {
-    if (!isHydrated) return;
+    if (!isHydrated || !rootNavigationState?.key) return;
     const inAuthScreen = segments[0] === 'auth';
-    if (!user && !inAuthScreen) {
-      router.replace('/auth');
-    } else if (user && inAuthScreen) {
+    if (!userId && !inAuthScreen) {
+      router.replace('/auth' as Href);
+    } else if (userId && inAuthScreen) {
       router.replace('/');
     }
-  }, [isHydrated, segments, user]);
+  }, [isHydrated, rootNavigationState?.key, segments, userId]);
 
   return (
     <GestureHandlerRootView style={styles.root}>

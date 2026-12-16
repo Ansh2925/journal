@@ -179,7 +179,7 @@ export async function deleteJournal(journalId: string): Promise<void> {
 
 export async function getUserProfile(preferredUserId?: string): Promise<UserProfile> {
   const db = await getDatabase();
-  if (preferredUserId) {
+  if (preferredUserId && preferredUserId !== 'local-user') {
     const exact = await db.getFirstAsync<UserProfileRow>(
       'SELECT id, display_name, avatar_color, avatar_uri FROM user_profile WHERE id = ?',
       preferredUserId
@@ -192,6 +192,10 @@ export async function getUserProfile(preferredUserId?: string): Promise<UserProf
         avatarUri: exact.avatar_uri ?? undefined,
       };
     }
+    return {
+      ...DEFAULT_PROFILE,
+      id: preferredUserId,
+    };
   }
 
   const activeAuthRow = await db.getFirstAsync<{

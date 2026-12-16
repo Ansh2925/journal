@@ -1,5 +1,5 @@
 import { Ionicons } from '@expo/vector-icons';
-import { Redirect, router, useFocusEffect } from 'expo-router';
+import { Href, Redirect, router, useFocusEffect } from 'expo-router';
 import React, { useCallback, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
@@ -157,7 +157,7 @@ export default function HomeLibraryScreen() {
   }
 
   if (!authUser) {
-    return <Redirect href="/auth" />;
+    return <Redirect href={'/auth' as Href} />;
   }
 
   const renderJournalsDashboard = () => {

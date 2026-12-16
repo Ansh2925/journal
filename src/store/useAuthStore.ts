@@ -1,5 +1,4 @@
 import { create } from 'zustand';
-import { signInWithGoogleOAuth } from '@/auth/googleAuth';
 import { isSupabaseConfigured } from '@/lib/supabase';
 import {
   restoreSupabaseSession,
@@ -13,7 +12,6 @@ import {
 } from '@/services/authService';
 import { uploadImageToBucket } from '@/services/storageService';
 import {
-  authenticateGoogleProfile,
   authenticateLocalUser,
   AuthUser,
   clearActiveSession,
@@ -22,6 +20,7 @@ import {
   resetLocalUserPassword,
   updateAuthUserProfile,
 } from '@/storage/authRepo';
+import { saveUserProfile } from '@/storage/journalRepo';
 import { useLibraryStore } from '@/store/useLibraryStore';
 
 interface AuthState {
@@ -52,14 +51,14 @@ interface AuthState {
 }
 
 function syncProfileToLibrary(user: AuthUser) {
-  useLibraryStore.setState({
-    userProfile: {
-      id: user.id,
-      displayName: user.fullName,
-      avatarColor: user.avatarColor,
-      avatarUri: user.avatarUri,
-    },
-  });
+  const nextProfile = {
+    id: user.id,
+    displayName: user.fullName,
+    avatarColor: user.avatarColor,
+    avatarUri: user.avatarUri,
+  };
+  useLibraryStore.setState({ userProfile: nextProfile });
+  void saveUserProfile(nextProfile);
 }
 
 export const useAuthStore = create<AuthState>((set) => ({
@@ -157,51 +156,33 @@ export const useAuthStore = create<AuthState>((set) => ({
   signInWithGoogle: async () => {
     set({ isSubmitting: true, error: null });
 
-    if (isSupabaseConfigured()) {
-      const res = await signInWithGoogleSupabase();
-      if (res.status === 'cancelled') {
-        set({ isSubmitting: false });
-        return false;
-      }
-      if (res.status !== 'success') {
-        set({ isSubmitting: false, error: res.message });
-        return false;
-      }
-      syncProfileToLibrary(res.user);
-      await useLibraryStore.getState().loadLibrary();
+    if (!isSupabaseConfigured()) {
       set({
-        user: res.user,
-        sessionToken: res.token,
         isSubmitting: false,
-        error: null,
+        error: 'Google Sign-In requires Supabase Auth to be configured.',
       });
-      return true;
+      return false;
     }
 
-    const oauthResult = await signInWithGoogleOAuth();
-    if (oauthResult.status === 'cancelled') {
+    const res = await signInWithGoogleSupabase();
+    if (res.status === 'cancelled') {
       set({ isSubmitting: false });
       return false;
     }
-    if (oauthResult.status !== 'success') {
-      set({ isSubmitting: false, error: oauthResult.message });
+    if (res.status !== 'success') {
+      set({ isSubmitting: false, error: res.message });
       return false;
     }
 
-    try {
-      const { user, token } = await authenticateGoogleProfile(oauthResult.profile);
-      syncProfileToLibrary(user);
-      await useLibraryStore.getState().loadLibrary();
-      set({ user, sessionToken: token, isSubmitting: false, error: null });
-      return true;
-    } catch (err) {
-      set({
-        isSubmitting: false,
-        error:
-          err instanceof Error ? err.message : 'Google authentication failed.',
-      });
-      return false;
-    }
+    syncProfileToLibrary(res.user);
+    await useLibraryStore.getState().loadLibrary();
+    set({
+      user: res.user,
+      sessionToken: res.token,
+      isSubmitting: false,
+      error: null,
+    });
+    return true;
   },
 
   resetPassword: async (params) => {

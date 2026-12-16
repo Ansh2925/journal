@@ -1,4 +1,4 @@
-import { Redirect, router } from 'expo-router';
+import { Href, Redirect, router } from 'expo-router';
 import React from 'react';
 import { SettingsView } from '@/settings/SettingsView';
 import { useAuthStore } from '@/store/useAuthStore';
@@ -12,7 +12,7 @@ export default function SettingsScreen() {
   }
 
   if (!user) {
-    return <Redirect href="/auth" />;
+    return <Redirect href={'/auth' as Href} />;
   }
 
   return (

@@ -6,12 +6,13 @@ import {
   pageObjectToDbRow,
   pageToDbInsert,
 } from './mappers';
-import { withRetry } from './retry';
+import { isUuid, withRetry } from './retry';
 
 export async function fetchPagesByJournalRemote(
   journalId: string,
   options: { limit?: number; offset?: number } = {}
 ): Promise<JournalPage[]> {
+  if (!isUuid(journalId)) return [];
   const client = requireSupabase();
   const limit = options.limit ?? 100;
   const offset = options.offset ?? 0;
@@ -50,6 +51,7 @@ export async function fetchPagesByJournalRemote(
 export async function fetchPageByIdRemote(
   pageId: string
 ): Promise<JournalPage | null> {
+  if (!isUuid(pageId)) return null;
   const client = requireSupabase();
   return withRetry(async () => {
     const { data: pageRow, error } = await client
@@ -76,6 +78,9 @@ export async function createPageRemote(
   page: JournalPage,
   currentUserId: string | null
 ): Promise<JournalPage> {
+  if (!isUuid(page.journalId)) {
+    return page;
+  }
   const client = requireSupabase();
   const payload = pageToDbInsert(page);
 
@@ -106,6 +111,7 @@ export async function createPageRemote(
 }
 
 export async function updatePageRemote(page: JournalPage): Promise<void> {
+  if (!isUuid(page.id)) return;
   const client = requireSupabase();
   const { error } = await client
     .from('pages')
@@ -123,6 +129,7 @@ export async function updatePageRemote(page: JournalPage): Promise<void> {
 }
 
 export async function deletePageRemote(pageId: string): Promise<void> {
+  if (!isUuid(pageId)) return;
   const client = requireSupabase();
   const { error } = await client.from('pages').delete().eq('id', pageId);
   if (error) throw new Error(error.message);
@@ -131,9 +138,11 @@ export async function deletePageRemote(pageId: string): Promise<void> {
 export async function reorderPagesRemote(
   orderedPageIds: string[]
 ): Promise<void> {
+  const uuidIds = orderedPageIds.filter(isUuid);
+  if (uuidIds.length === 0) return;
   const client = requireSupabase();
   await Promise.all(
-    orderedPageIds.map(async (pageId, index) => {
+    uuidIds.map(async (pageId, index) => {
       const { error } = await client
         .from('pages')
         .update({ page_order: index })
@@ -148,8 +157,9 @@ export async function syncPageElementsRemote(params: {
   currentUserId: string | null;
   recordHistorySnapshots?: boolean;
 }): Promise<void> {
-  const client = requireSupabase();
   const { page, currentUserId, recordHistorySnapshots = true } = params;
+  if (!isUuid(page.id) || !isUuid(page.journalId)) return;
+  const client = requireSupabase();
 
   await withRetry(async () => {
     await updatePageRemote(page);
@@ -234,8 +244,8 @@ export async function reorderElementsRemote(
   objects: PageObject[],
   currentUserId: string | null
 ): Promise<void> {
+  if (!isUuid(pageId) || objects.length === 0) return;
   const client = requireSupabase();
-  if (objects.length === 0) return;
   const rows = objects.map((obj) =>
     pageObjectToDbRow(obj, pageId, currentUserId)
   );
@@ -244,6 +254,7 @@ export async function reorderElementsRemote(
 }
 
 export async function deleteElementRemote(elementId: string): Promise<void> {
+  if (!isUuid(elementId)) return;
   const client = requireSupabase();
   const { error } = await client.from('elements').delete().eq('id', elementId);
   if (error) throw new Error(error.message);

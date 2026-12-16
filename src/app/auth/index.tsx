@@ -1,4 +1,4 @@
-import { Redirect, router, useLocalSearchParams } from 'expo-router';
+import { Redirect, useLocalSearchParams } from 'expo-router';
 import React from 'react';
 import { AuthenticationExperience } from '@/auth/components/AuthenticationExperience';
 import { useAuthStore } from '@/store/useAuthStore';
@@ -12,10 +12,11 @@ export default function AuthRouteScreen() {
     return <Redirect href="/" />;
   }
 
+  // RootNavigator + Redirect above handle navigation once the Supabase session is stored.
   return (
     <AuthenticationExperience
       initialMode={mode === 'signup' ? 'signup' : 'login'}
-      onAuthenticated={() => router.replace('/')}
+      onAuthenticated={() => {}}
     />
   );
 }

@@ -23,16 +23,18 @@ export function useJournals() {
     await loadLibrary();
   }, [loadLibrary]);
 
+  const userId = user?.id;
+
   useEffect(() => {
-    if (!user || !isSupabaseConfigured()) return;
+    if (!userId || !isSupabaseConfigured()) return;
     const unsubscribe = subscribeJournalLibraryRealtime({
-      userId: user.id,
+      userId,
       onSyncNeeded: () => {
         void loadLibrary();
       },
     });
     return unsubscribe;
-  }, [loadLibrary, user]);
+  }, [loadLibrary, userId]);
 
   return {
     journals,

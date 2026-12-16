@@ -218,59 +218,6 @@ export async function authenticateLocalUser(params: {
   return { user, token };
 }
 
-export async function authenticateGoogleProfile(profile: {
-  sub: string;
-  email: string;
-  name: string;
-}): Promise<{ user: AuthUser; token: string }> {
-  const db = await getDatabase();
-  const normalizedEmail = profile.email.trim().toLowerCase();
-
-  const existing = await db.getFirstAsync<AuthUserRow>(
-    'SELECT * FROM auth_users WHERE email = ? OR provider_subject = ?',
-    normalizedEmail,
-    profile.sub
-  );
-
-  if (existing) {
-    const user = rowToAuthUser(existing);
-    const token = await createSessionForUser(user);
-    return { user, token };
-  }
-
-  const now = Date.now();
-  const avatarColor = AVATAR_COLORS[0];
-  const userId = generateId('usr');
-  const cleanName = profile.name.trim() || normalizedEmail.split('@')[0];
-
-  await db.runAsync(
-    `INSERT INTO auth_users (
-      id, full_name, email, password_hash, password_salt,
-      provider, provider_subject, avatar_color, created_at, updated_at
-    ) VALUES (?, ?, ?, '', '', 'google', ?, ?, ?, ?)`,
-    userId,
-    cleanName,
-    normalizedEmail,
-    profile.sub,
-    avatarColor,
-    now,
-    now
-  );
-
-  const user: AuthUser = {
-    id: userId,
-    fullName: cleanName,
-    email: normalizedEmail,
-    provider: 'google',
-    avatarColor,
-    createdAt: now,
-  };
-
-  await claimLegacyJournalsIfFirstAccount(user);
-  const token = await createSessionForUser(user);
-  return { user, token };
-}
-
 export async function resetLocalUserPassword(params: {
   email: string;
   newPassword: string;

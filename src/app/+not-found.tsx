@@ -1,4 +1,4 @@
-import { Redirect } from 'expo-router';
+import { Href, Redirect } from 'expo-router';
 import React from 'react';
 import { useAuthStore } from '@/store/useAuthStore';
 
@@ -10,5 +10,5 @@ export default function NotFoundFallbackScreen() {
     return null;
   }
 
-  return <Redirect href={user ? '/' : '/auth'} />;
+  return <Redirect href={(user ? '/' : '/auth') as Href} />;
 }

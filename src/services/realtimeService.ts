@@ -2,7 +2,10 @@ import { getSupabaseClient } from '@/lib/supabase';
 import { DrawingCollabEvent } from '@/drawing/collaboration';
 import { ElementDbRow, PageDbRow } from '@/types/database';
 import { dbRowToPageObject } from './mappers';
+import { isUuid } from './retry';
 import { PageObject } from '@/document/types';
+
+let subscriptionSeq = 0;
 
 /**
  * Subscribes to library-wide journal & membership changes for real-time dashboard updates.
@@ -12,10 +15,11 @@ export function subscribeJournalLibraryRealtime(params: {
   onSyncNeeded: () => void;
 }): () => void {
   const client = getSupabaseClient();
-  if (!client) return () => {};
+  if (!client || !isUuid(params.userId)) return () => {};
 
+  const channelName = `library:${params.userId}:${++subscriptionSeq}`;
   const channel = client
-    .channel(`library:${params.userId}`)
+    .channel(channelName)
     .on(
       'postgres_changes',
       { event: '*', schema: 'public', table: 'journals' },
@@ -54,17 +58,17 @@ export function subscribePageRealtime(
   callbacks: PageRealtimeCallbacks
 ): PageRealtimeHandle {
   const client = getSupabaseClient();
-  if (!client) {
+  if (!client || !isUuid(pageId)) {
     return {
       broadcastDrawingEvent: () => {},
       unsubscribe: () => {},
     };
   }
 
-  const channel = client
-    .channel(`page:${pageId}`, {
-      config: { broadcast: { self: false } },
-    })
+  // Unique channel topic avoids "cannot add postgres_changes callbacks after subscribe()"
+  // if React remounts before removeChannel finishes teardown.
+  const dbChannel = client
+    .channel(`page-db:${pageId}:${++subscriptionSeq}`)
     .on(
       'postgres_changes',
       {
@@ -102,24 +106,38 @@ export function subscribePageRealtime(
         }
       }
     )
+    .subscribe();
+
+  // Shared broadcast room so collaborators on the same page receive live strokes.
+  const broadcastChannel = client
+    .channel(`page:${pageId}`, {
+      config: { broadcast: { self: false } },
+    })
     .on('broadcast', { event: 'drawing_collab' }, (message) => {
       const ev = message.payload as DrawingCollabEvent | undefined;
       if (ev && callbacks.onDrawingBroadcast) {
         callbacks.onDrawingBroadcast(ev);
       }
-    })
-    .subscribe();
+    });
+
+  if (
+    broadcastChannel.state !== 'joined' &&
+    broadcastChannel.state !== 'joining'
+  ) {
+    broadcastChannel.subscribe();
+  }
 
   return {
     broadcastDrawingEvent: (event: DrawingCollabEvent) => {
-      void channel.send({
+      void broadcastChannel.send({
         type: 'broadcast',
         event: 'drawing_collab',
         payload: event,
       });
     },
     unsubscribe: () => {
-      void client.removeChannel(channel);
+      void client.removeChannel(dbChannel);
+      void client.removeChannel(broadcastChannel);
     },
   };
 }

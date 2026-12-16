@@ -22,6 +22,7 @@ import {
   fetchPageByIdRemote,
   syncPageElementsRemote,
 } from '@/services/pageService';
+import { isUuid } from '@/services/retry';
 import { getPageById, savePage, savePageDraft } from '@/storage/pageRepo';
 import { useLibraryStore } from '@/store/useLibraryStore';
 
@@ -125,11 +126,15 @@ export const useEditorStore = create<EditorState>((set, get) => {
       const latest = get().activePage;
       if (latest && get().isDirty) {
         void savePageDraft(latest);
-        if (isSupabaseConfigured()) {
+        if (
+          isSupabaseConfigured() &&
+          isUuid(latest.id) &&
+          isUuid(latest.journalId)
+        ) {
           const uid = useLibraryStore.getState().userProfile.id;
           void syncPageElementsRemote({
             page: latest,
-            currentUserId: uid !== 'local-user' ? uid : null,
+            currentUserId: isUuid(uid) ? uid : null,
             recordHistorySnapshots: false,
           }).catch(() => {
             // Keep local SQLite draft intact when offline

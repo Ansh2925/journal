@@ -1,7 +1,14 @@
+import * as Linking from 'expo-linking';
 import React, { createContext, useContext, useEffect } from 'react';
 import { getSupabaseClient, isSupabaseConfigured } from '@/lib/supabase';
+import {
+  completeOAuthCallbackUrl,
+  getOAuthRedirectUri,
+} from '@/services/authService';
 import { AuthUser } from '@/storage/authRepo';
+import { saveUserProfile } from '@/storage/journalRepo';
 import { useAuthStore } from '@/store/useAuthStore';
+import { useLibraryStore } from '@/store/useLibraryStore';
 
 export interface AuthContextValue {
   user: AuthUser | null;
@@ -31,6 +38,49 @@ export interface AuthContextValue {
 
 const AuthContext = createContext<AuthContextValue | null>(null);
 
+async function handleIncomingOAuthUrl(url: string | null) {
+  if (!url) return;
+  const redirectPrefix = getOAuthRedirectUri();
+  const isAuthCallback =
+    url.startsWith(redirectPrefix) ||
+    url.includes('/auth/callback') ||
+    url.includes('auth/callback');
+  if (!isAuthCallback) return;
+
+  if (
+    !url.includes('code=') &&
+    !url.includes('error=') &&
+    !url.includes('access_token=')
+  ) {
+    return;
+  }
+
+  const res = await completeOAuthCallbackUrl(url);
+  if (res.status === 'success') {
+    const profile = {
+      id: res.user.id,
+      displayName: res.user.fullName,
+      avatarColor: res.user.avatarColor,
+      avatarUri: res.user.avatarUri,
+    };
+    await saveUserProfile(profile);
+    useLibraryStore.setState({ userProfile: profile });
+    useAuthStore.setState({
+      user: res.user,
+      sessionToken: res.token,
+      isHydrated: true,
+      isSubmitting: false,
+      error: null,
+    });
+  } else if (res.status === 'error') {
+    useAuthStore.setState({
+      isSubmitting: false,
+      isHydrated: true,
+      error: res.message,
+    });
+  }
+}
+
 export function AuthProvider({ children }: { children: React.ReactNode }) {
   const user = useAuthStore((s) => s.user);
   const sessionToken = useAuthStore((s) => s.sessionToken);
@@ -49,22 +99,63 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     void hydrateSession();
 
-    const client = getSupabaseClient();
-    if (!client) return;
+    if (isSupabaseConfigured()) {
+      void Linking.getInitialURL()
+        .then((initialUrl) => handleIncomingOAuthUrl(initialUrl))
+        .catch(() => {});
+    }
 
-    const { data: listener } = client.auth.onAuthStateChange((event) => {
+    const linkSub = isSupabaseConfigured()
+      ? Linking.addEventListener('url', (event) => {
+          void handleIncomingOAuthUrl(event.url);
+        })
+      : null;
+
+    const client = getSupabaseClient();
+    if (!client) {
+      return () => {
+        linkSub?.remove();
+      };
+    }
+
+    const { data: listener } = client.auth.onAuthStateChange((event, session) => {
+      if (__DEV__) {
+        console.info(
+          `[Auth] onAuthStateChange: ${event} (hasSession=${Boolean(session)})`
+        );
+      }
+
       if (event === 'SIGNED_OUT') {
-        useAuthStore.setState({ user: null, sessionToken: null });
+        useLibraryStore.getState().clearSessionState();
+        useAuthStore.setState({
+          user: null,
+          sessionToken: null,
+          isHydrated: true,
+          isSubmitting: false,
+        });
+      } else if (event === 'INITIAL_SESSION') {
+        if (session) {
+          void hydrateSession();
+        } else {
+          useAuthStore.setState({
+            user: null,
+            sessionToken: null,
+            isHydrated: true,
+          });
+        }
       } else if (
         event === 'SIGNED_IN' ||
         event === 'TOKEN_REFRESHED' ||
         event === 'USER_UPDATED'
       ) {
-        void hydrateSession();
+        if (session) {
+          void hydrateSession();
+        }
       }
     });
 
     return () => {
+      linkSub?.remove();
       listener.subscription.unsubscribe();
     };
   }, [hydrateSession]);

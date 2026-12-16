@@ -31,6 +31,7 @@ import {
   reorderPagesRemote,
 } from '@/services/pageService';
 import { uploadImageToBucket } from '@/services/storageService';
+import { isUuid } from '@/services/retry';
 import {
   deleteLocalAsset,
   importLocalImageAsset,
@@ -125,15 +126,23 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
           ? currentProfile.id
           : undefined;
 
-      const [localJournals, assets, userProfile] = await Promise.all([
+      const [localJournals, assets, storedProfile] = await Promise.all([
         listJournals(),
         listLocalAssets(),
         getUserProfile(preferredId),
       ]);
+      const userProfile: UserProfile =
+        preferredId && isSupabaseConfigured()
+          ? {
+              ...storedProfile,
+              ...currentProfile,
+              id: preferredId,
+            }
+          : storedProfile;
       const preferences = await getUserPreferences(userProfile.id);
 
       let journals = localJournals;
-      if (isSupabaseConfigured() && userProfile.id !== 'local-user') {
+      if (isSupabaseConfigured() && isUuid(userProfile.id)) {
         try {
           const remoteJournals = await fetchAccessibleJournalsRemote(userProfile.id);
           journals = remoteJournals;
@@ -208,7 +217,7 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
   refreshJournal: async (journalId: string) => {
     const profileId = get().userProfile.id;
     let journal: Journal | null = null;
-    if (isSupabaseConfigured() && profileId !== 'local-user') {
+    if (isSupabaseConfigured() && isUuid(profileId) && isUuid(journalId)) {
       try {
         journal = await fetchJournalByIdRemote(journalId, profileId);
         if (journal) await saveJournal(journal);
@@ -245,7 +254,7 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
       templateId: input.initialTemplateId,
     });
 
-    if (isSupabaseConfigured() && profile.id !== 'local-user') {
+    if (isSupabaseConfigured() && isUuid(profile.id)) {
       journal = await createJournalRemote(journal, profile.id);
       firstPage = { ...firstPage, journalId: journal.id };
       firstPage = await createPageRemote(firstPage, profile.id);
@@ -322,7 +331,7 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
       updatedAt: now,
     }));
 
-    const clonedJournal: Journal = {
+      let clonedJournal: Journal = {
       ...source,
       id: clonedJournalId,
       title: `${source.title} (Copy)`,
@@ -337,8 +346,19 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
       updatedAt: now,
     };
 
+    let syncedPages = clonedPages;
+    if (isSupabaseConfigured() && isUuid(profile.id)) {
+      clonedJournal = await createJournalRemote(clonedJournal, profile.id);
+      syncedPages = await Promise.all(
+        clonedPages.map((p) =>
+          createPageRemote({ ...p, journalId: clonedJournal.id }, profile.id)
+        )
+      );
+      clonedJournal.pageIds = syncedPages.map((p) => p.id);
+    }
+
     await saveJournal(clonedJournal);
-    for (const page of clonedPages) {
+    for (const page of syncedPages) {
       await savePage(page);
     }
 
@@ -346,7 +366,7 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
       journals: [clonedJournal, ...state.journals],
       pagesByJournal: {
         ...state.pagesByJournal,
-        [clonedJournalId]: clonedPages,
+        [clonedJournal.id]: syncedPages,
       },
     }));
 
@@ -482,7 +502,11 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
 
   loadJournalPages: async (journalId: string) => {
     let pages: JournalPage[] = [];
-    if (isSupabaseConfigured() && get().userProfile.id !== 'local-user') {
+    if (
+      isSupabaseConfigured() &&
+      isUuid(get().userProfile.id) &&
+      isUuid(journalId)
+    ) {
       try {
         pages = await fetchPagesByJournalRemote(journalId);
         for (const p of pages) {
@@ -514,7 +538,11 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
       templateId,
     });
 
-    if (isSupabaseConfigured() && get().userProfile.id !== 'local-user') {
+    if (
+      isSupabaseConfigured() &&
+      isUuid(get().userProfile.id) &&
+      isUuid(journalId)
+    ) {
       newPage = await createPageRemote(newPage, get().userProfile.id);
     }
     await savePage(newPage);
@@ -610,7 +638,11 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
 
   importPhotoAsset: async (params) => {
     const asset = await importLocalImageAsset(params);
-    if (isSupabaseConfigured() && get().userProfile.id !== 'local-user') {
+    if (
+      isSupabaseConfigured() &&
+      isUuid(get().userProfile.id) &&
+      isUuid(params.journalId)
+    ) {
       void uploadImageToBucket({
         bucket: 'journal-images',
         ownerFolderId: params.journalId,
