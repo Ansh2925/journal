@@ -1,9 +1,6 @@
 import { PAPER_BACKGROUNDS } from './constants';
+import { generateId } from './factories';
 import { PageObject, PageTemplate } from './types';
-
-function createId(prefix: string): string {
-  return `${prefix}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
-}
 
 export const PAGE_TEMPLATES: PageTemplate[] = [
   {
@@ -22,7 +19,7 @@ export const PAGE_TEMPLATES: PageTemplate[] = [
     background: PAPER_BACKGROUNDS[3],
     createObjects: (): PageObject[] => [
       {
-        id: createId('txt'),
+        id: generateId('txt'),
         objectType: 'text',
         position: { x: 430, y: 170 },
         dimensions: { width: 700, height: 110 },
@@ -39,7 +36,7 @@ export const PAGE_TEMPLATES: PageTemplate[] = [
         },
       },
       {
-        id: createId('txt'),
+        id: generateId('txt'),
         objectType: 'text',
         position: { x: 450, y: 470 },
         dimensions: { width: 740, height: 420 },
@@ -55,7 +52,7 @@ export const PAGE_TEMPLATES: PageTemplate[] = [
         },
       },
       {
-        id: createId('note'),
+        id: generateId('note'),
         objectType: 'sticky_note',
         position: { x: 760, y: 1090 },
         dimensions: { width: 340, height: 300 },
@@ -71,7 +68,7 @@ export const PAGE_TEMPLATES: PageTemplate[] = [
         },
       },
       {
-        id: createId('stk'),
+        id: generateId('stk'),
         objectType: 'sticker',
         position: { x: 220, y: 1140 },
         dimensions: { width: 170, height: 170 },
@@ -92,7 +89,7 @@ export const PAGE_TEMPLATES: PageTemplate[] = [
     background: PAPER_BACKGROUNDS[1],
     createObjects: (): PageObject[] => [
       {
-        id: createId('note'),
+        id: generateId('note'),
         objectType: 'sticky_note',
         position: { x: 310, y: 210 },
         dimensions: { width: 420, height: 160 },
@@ -108,7 +105,7 @@ export const PAGE_TEMPLATES: PageTemplate[] = [
         },
       },
       {
-        id: createId('txt'),
+        id: generateId('txt'),
         objectType: 'text',
         position: { x: 760, y: 510 },
         dimensions: { width: 380, height: 340 },
@@ -124,7 +121,7 @@ export const PAGE_TEMPLATES: PageTemplate[] = [
         },
       },
       {
-        id: createId('stk'),
+        id: generateId('stk'),
         objectType: 'sticker',
         position: { x: 830, y: 200 },
         dimensions: { width: 165, height: 190 },
@@ -136,7 +133,7 @@ export const PAGE_TEMPLATES: PageTemplate[] = [
         },
       },
       {
-        id: createId('stk'),
+        id: generateId('stk'),
         objectType: 'sticker',
         position: { x: 240, y: 1080 },
         dimensions: { width: 180, height: 180 },
@@ -157,7 +154,7 @@ export const PAGE_TEMPLATES: PageTemplate[] = [
     background: PAPER_BACKGROUNDS[7],
     createObjects: (): PageObject[] => [
       {
-        id: createId('txt'),
+        id: generateId('txt'),
         objectType: 'text',
         position: { x: 540, y: 240 },
         dimensions: { width: 780, height: 130 },
@@ -173,7 +170,7 @@ export const PAGE_TEMPLATES: PageTemplate[] = [
         },
       },
       {
-        id: createId('txt'),
+        id: generateId('txt'),
         objectType: 'text',
         position: { x: 540, y: 590 },
         dimensions: { width: 780, height: 420 },
@@ -189,7 +186,7 @@ export const PAGE_TEMPLATES: PageTemplate[] = [
         },
       },
       {
-        id: createId('stk'),
+        id: generateId('stk'),
         objectType: 'sticker',
         position: { x: 540, y: 1140 },
         dimensions: { width: 190, height: 190 },

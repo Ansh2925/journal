@@ -40,11 +40,94 @@ export type SaveStatus = 'idle' | 'saving' | 'saved' | 'error';
 const MAX_HISTORY = 30;
 let draftTimer: ReturnType<typeof setTimeout> | null = null;
 let openRequestSeq = 0;
+let elementMutationSeq = 0;
+
+let pendingVersionById: Record<string, number> = {};
+let deletedVersionById: Record<string, number> = {};
+let activeSyncPromise: Promise<void> | null = null;
+let activeSyncKind: 'draft' | 'commit' | null = null;
 
 function clearDraftTimer(): void {
   if (draftTimer) {
     clearTimeout(draftTimer);
     draftTimer = null;
+  }
+}
+
+function hasObjectChanged(prev: PageObject, next: PageObject): boolean {
+  if (prev === next) return false;
+  return (
+    prev.layerOrder !== next.layerOrder ||
+    prev.rotation !== next.rotation ||
+    prev.opacity !== next.opacity ||
+    Boolean(prev.locked) !== Boolean(next.locked) ||
+    prev.name !== next.name ||
+    prev.position.x !== next.position.x ||
+    prev.position.y !== next.position.y ||
+    prev.dimensions.width !== next.dimensions.width ||
+    prev.dimensions.height !== next.dimensions.height ||
+    prev.content !== next.content
+  );
+}
+
+function diffObjects(
+  prevObjects: readonly PageObject[],
+  nextObjects: readonly PageObject[]
+): { modifiedIds: string[]; deletedIds: string[] } {
+  const prevById = new Map<string, PageObject>();
+  for (const obj of prevObjects) {
+    prevById.set(obj.id, obj);
+  }
+  const nextIds = new Set<string>();
+  const modifiedIds: string[] = [];
+  for (const obj of nextObjects) {
+    nextIds.add(obj.id);
+    const prev = prevById.get(obj.id);
+    if (!prev || hasObjectChanged(prev, obj)) {
+      modifiedIds.push(obj.id);
+    }
+  }
+  const deletedIds: string[] = [];
+  for (const obj of prevObjects) {
+    if (!nextIds.has(obj.id)) {
+      deletedIds.push(obj.id);
+    }
+  }
+  return { modifiedIds, deletedIds };
+}
+
+function recordElementChanges(
+  modifiedIds: readonly string[],
+  deletedIds: readonly string[]
+): void {
+  for (const id of modifiedIds) {
+    delete deletedVersionById[id];
+    pendingVersionById[id] = ++elementMutationSeq;
+  }
+  for (const id of deletedIds) {
+    delete pendingVersionById[id];
+    deletedVersionById[id] = ++elementMutationSeq;
+  }
+}
+
+function resetTrackedElements(): void {
+  pendingVersionById = {};
+  deletedVersionById = {};
+}
+
+function reconcileSyncedVersions(
+  syncedPending: Record<string, number>,
+  syncedDeleted: Record<string, number>
+): void {
+  for (const [id, ver] of Object.entries(syncedPending)) {
+    if (pendingVersionById[id] === ver) {
+      delete pendingVersionById[id];
+    }
+  }
+  for (const [id, ver] of Object.entries(syncedDeleted)) {
+    if (deletedVersionById[id] === ver) {
+      delete deletedVersionById[id];
+    }
   }
 }
 
@@ -58,6 +141,8 @@ interface EditorState {
   saveStatus: SaveStatus;
   hasRecoveredDraft: boolean;
   activeToolSheet: EditorToolSheet;
+  pendingElementIds: string[];
+  deletedElementIds: string[];
 
   openPage: (pageId: string) => Promise<void>;
   applyRemotePagePatch: (patch: Partial<JournalPage>) => void;
@@ -100,13 +185,110 @@ interface EditorState {
 }
 
 export const useEditorStore = create<EditorState>((set, get) => {
+  async function runSerializedSync(params: {
+    kind: 'draft' | 'commit';
+    expectedPageId: string;
+    recordHistorySnapshots: boolean;
+  }): Promise<void> {
+    while (activeSyncPromise) {
+      const runningKind = activeSyncKind;
+      await activeSyncPromise.catch(() => undefined);
+      if (params.kind === 'draft' && runningKind === 'commit' && !get().isDirty) {
+        return;
+      }
+    }
+
+    const page = get().activePage;
+    if (!page || page.id !== params.expectedPageId) return;
+    if (
+      !isSupabaseConfigured() ||
+      !isUuid(page.id) ||
+      !isUuid(page.journalId)
+    ) {
+      return;
+    }
+
+    const snapshotPendingVersions = { ...pendingVersionById };
+    const snapshotDeletedVersions = { ...deletedVersionById };
+    const snapshotUpdatedAt = page.updatedAt;
+    const targetElementIds = Object.keys(snapshotPendingVersions);
+    const deletedElementIds = Object.keys(snapshotDeletedVersions);
+
+    const task = (async () => {
+      const uid = useLibraryStore.getState().userProfile.id;
+      await syncPageElementsRemote({
+        page,
+        currentUserId: isUuid(uid) ? uid : null,
+        recordHistorySnapshots: params.recordHistorySnapshots,
+        targetElementIds,
+        deletedElementIds,
+      });
+
+      reconcileSyncedVersions(snapshotPendingVersions, snapshotDeletedVersions);
+
+      const latest = get();
+      if (latest.activePage?.id === page.id) {
+        const nextPendingIds = Object.keys(pendingVersionById);
+        const nextDeletedIds = Object.keys(deletedVersionById);
+        const hasNewerEdits =
+          nextPendingIds.length > 0 ||
+          nextDeletedIds.length > 0 ||
+          latest.activePage.updatedAt > snapshotUpdatedAt;
+
+        set({
+          pendingElementIds: nextPendingIds,
+          deletedElementIds: nextDeletedIds,
+          isDirty: hasNewerEdits,
+          saveStatus: hasNewerEdits ? 'idle' : 'saved',
+          hasRecoveredDraft: hasNewerEdits ? latest.hasRecoveredDraft : false,
+        });
+      }
+    })();
+
+    activeSyncPromise = task;
+    activeSyncKind = params.kind;
+    try {
+      await task;
+    } finally {
+      if (activeSyncPromise === task) {
+        activeSyncPromise = null;
+        activeSyncKind = null;
+      }
+    }
+  }
+
+  function scheduleDraftSync(delayMs: number = 950): void {
+    clearDraftTimer();
+    draftTimer = setTimeout(() => {
+      const latest = get().activePage;
+      if (!latest || !get().isDirty) return;
+      void savePageDraft(latest);
+      // Avoid queuing background draft uploads while an explicit Save/Close is running.
+      if (activeSyncKind === 'commit') return;
+      void runSerializedSync({
+        kind: 'draft',
+        expectedPageId: latest.id,
+        recordHistorySnapshots: false,
+      }).catch(() => {
+        // Keep local SQLite draft intact when offline
+      });
+    }, delayMs);
+  }
+
   function commitMutation(nextPage: JournalPage, nextSelectedId?: string | null) {
     const current = get().activePage;
     if (!current) return;
 
+    const normalizedObjects = normalizeLayerOrder(nextPage.objects);
+    const { modifiedIds, deletedIds } = diffObjects(
+      current.objects,
+      normalizedObjects
+    );
+    recordElementChanges(modifiedIds, deletedIds);
+
     const updatedPage: JournalPage = {
       ...nextPage,
-      objects: normalizeLayerOrder(nextPage.objects),
+      objects: normalizedObjects,
       updatedAt: Date.now(),
     };
 
@@ -120,29 +302,11 @@ export const useEditorStore = create<EditorState>((set, get) => {
       future: [],
       isDirty: true,
       saveStatus: 'idle',
+      pendingElementIds: Object.keys(pendingVersionById),
+      deletedElementIds: Object.keys(deletedVersionById),
     });
 
-    clearDraftTimer();
-    draftTimer = setTimeout(() => {
-      const latest = get().activePage;
-      if (latest && get().isDirty) {
-        void savePageDraft(latest);
-        if (
-          isSupabaseConfigured() &&
-          isUuid(latest.id) &&
-          isUuid(latest.journalId)
-        ) {
-          const uid = useLibraryStore.getState().userProfile.id;
-          void syncPageElementsRemote({
-            page: latest,
-            currentUserId: isUuid(uid) ? uid : null,
-            recordHistorySnapshots: false,
-          }).catch(() => {
-            // Keep local SQLite draft intact when offline
-          });
-        }
-      }
-    }, 950);
+    scheduleDraftSync(950);
   }
 
   async function syncPageFromRemote(
@@ -217,11 +381,20 @@ export const useEditorStore = create<EditorState>((set, get) => {
     saveStatus: 'idle',
     hasRecoveredDraft: false,
     activeToolSheet: 'none',
+    pendingElementIds: [],
+    deletedElementIds: [],
 
     openPage: async (pageId: string) => {
       const requestId = ++openRequestSeq;
       clearDraftTimer();
-      set({ isLoading: true, selectedObjectId: null, activeToolSheet: 'none' });
+      resetTrackedElements();
+      set({
+        isLoading: true,
+        selectedObjectId: null,
+        activeToolSheet: 'none',
+        pendingElementIds: [],
+        deletedElementIds: [],
+      });
 
       const loaded = await getPageById(pageId);
       if (requestId !== openRequestSeq) return;
@@ -234,6 +407,14 @@ export const useEditorStore = create<EditorState>((set, get) => {
         : null;
 
       if (cachedPage) {
+        if (hasDraft && loaded?.page) {
+          const { modifiedIds, deletedIds } = diffObjects(
+            loaded.page.objects,
+            cachedPage.objects
+          );
+          recordElementChanges(modifiedIds, deletedIds);
+        }
+
         // Render cached SQLite page immediately so canvas & image decoding start at once.
         set({
           activePage: cachedPage,
@@ -243,6 +424,8 @@ export const useEditorStore = create<EditorState>((set, get) => {
           isDirty: hasDraft,
           saveStatus: hasDraft ? 'idle' : 'saved',
           hasRecoveredDraft: hasDraft,
+          pendingElementIds: Object.keys(pendingVersionById),
+          deletedElementIds: Object.keys(deletedVersionById),
         });
 
         if (!hasDraft && isSupabaseConfigured()) {
@@ -333,6 +516,7 @@ export const useEditorStore = create<EditorState>((set, get) => {
     updateObjectSilent: (objectId, updater) => {
       const current = get().activePage;
       if (!current) return;
+      recordElementChanges([objectId], []);
       const updatedPage: JournalPage = {
         ...current,
         objects: current.objects.map((obj) => (obj.id === objectId ? updater(obj) : obj)),
@@ -342,36 +526,30 @@ export const useEditorStore = create<EditorState>((set, get) => {
         activePage: updatedPage,
         isDirty: true,
         saveStatus: 'idle',
+        pendingElementIds: Object.keys(pendingVersionById),
       });
-      clearDraftTimer();
-      draftTimer = setTimeout(() => {
-        const latest = get().activePage;
-        if (latest && get().isDirty) {
-          void savePageDraft(latest);
-        }
-      }, 800);
+      scheduleDraftSync(800);
     },
 
     replaceObjectsSilent: (objects) => {
       const current = get().activePage;
       if (!current) return;
+      const normalized = normalizeLayerOrder(objects);
+      const { modifiedIds, deletedIds } = diffObjects(current.objects, normalized);
+      recordElementChanges(modifiedIds, deletedIds);
       const updatedPage: JournalPage = {
         ...current,
-        objects: normalizeLayerOrder(objects),
+        objects: normalized,
         updatedAt: Date.now(),
       };
       set({
         activePage: updatedPage,
         isDirty: true,
         saveStatus: 'idle',
+        pendingElementIds: Object.keys(pendingVersionById),
+        deletedElementIds: Object.keys(deletedVersionById),
       });
-      clearDraftTimer();
-      draftTimer = setTimeout(() => {
-        const latest = get().activePage;
-        if (latest && get().isDirty) {
-          void savePageDraft(latest);
-        }
-      }, 800);
+      scheduleDraftSync(800);
     },
 
     replaceObjectsWithHistory: (objects) => {
@@ -538,6 +716,11 @@ export const useEditorStore = create<EditorState>((set, get) => {
       const { past, activePage, future } = get();
       if (past.length === 0 || !activePage) return;
       const previous = past[past.length - 1];
+      const { modifiedIds, deletedIds } = diffObjects(
+        activePage.objects,
+        previous.objects
+      );
+      recordElementChanges(modifiedIds, deletedIds);
       set({
         activePage: previous,
         past: past.slice(0, -1),
@@ -545,13 +728,21 @@ export const useEditorStore = create<EditorState>((set, get) => {
         selectedObjectId: null,
         isDirty: true,
         saveStatus: 'idle',
+        pendingElementIds: Object.keys(pendingVersionById),
+        deletedElementIds: Object.keys(deletedVersionById),
       });
+      scheduleDraftSync(950);
     },
 
     redo: () => {
       const { past, activePage, future } = get();
       if (future.length === 0 || !activePage) return;
       const next = future[0];
+      const { modifiedIds, deletedIds } = diffObjects(
+        activePage.objects,
+        next.objects
+      );
+      recordElementChanges(modifiedIds, deletedIds);
       set({
         activePage: next,
         past: [...past, activePage].slice(-MAX_HISTORY),
@@ -559,7 +750,10 @@ export const useEditorStore = create<EditorState>((set, get) => {
         selectedObjectId: null,
         isDirty: true,
         saveStatus: 'idle',
+        pendingElementIds: Object.keys(pendingVersionById),
+        deletedElementIds: Object.keys(deletedVersionById),
       });
+      scheduleDraftSync(950);
     },
 
     commitSave: async () => {
@@ -570,15 +764,22 @@ export const useEditorStore = create<EditorState>((set, get) => {
       try {
         await savePage(page);
         if (isSupabaseConfigured()) {
-          const uid = useLibraryStore.getState().userProfile.id;
-          await syncPageElementsRemote({
-            page,
-            currentUserId: uid !== 'local-user' ? uid : null,
+          await runSerializedSync({
+            kind: 'commit',
+            expectedPageId: page.id,
             recordHistorySnapshots: true,
           });
+        } else {
+          resetTrackedElements();
+          set({
+            isDirty: false,
+            saveStatus: 'saved',
+            hasRecoveredDraft: false,
+            pendingElementIds: [],
+            deletedElementIds: [],
+          });
         }
-        set({ isDirty: false, saveStatus: 'saved', hasRecoveredDraft: false });
-        return page;
+        return get().activePage;
       } catch {
         set({ saveStatus: 'error' });
         return null;
@@ -594,22 +795,25 @@ export const useEditorStore = create<EditorState>((set, get) => {
     },
 
     closeEditor: async () => {
-      openRequestSeq += 1;
+      const closingSeq = ++openRequestSeq;
       clearDraftTimer();
       const { activePage, isDirty } = get();
       if (activePage && isDirty) {
         await savePage(activePage);
         if (isSupabaseConfigured()) {
-          const uid = useLibraryStore.getState().userProfile.id;
-          await syncPageElementsRemote({
-            page: activePage,
-            currentUserId: uid !== 'local-user' ? uid : null,
+          await runSerializedSync({
+            kind: 'commit',
+            expectedPageId: activePage.id,
             recordHistorySnapshots: true,
           }).catch(() => {
             // Preserve local SQLite save on offline exit
           });
         }
+      } else if (activeSyncPromise) {
+        await activeSyncPromise.catch(() => undefined);
       }
+      if (openRequestSeq !== closingSeq) return;
+      resetTrackedElements();
       set({
         activePage: null,
         selectedObjectId: null,
@@ -619,6 +823,8 @@ export const useEditorStore = create<EditorState>((set, get) => {
         saveStatus: 'idle',
         hasRecoveredDraft: false,
         activeToolSheet: 'none',
+        pendingElementIds: [],
+        deletedElementIds: [],
       });
     },
   };

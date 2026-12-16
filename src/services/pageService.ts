@@ -156,8 +156,16 @@ export async function syncPageElementsRemote(params: {
   page: JournalPage;
   currentUserId: string | null;
   recordHistorySnapshots?: boolean;
+  targetElementIds?: string[];
+  deletedElementIds?: string[];
 }): Promise<void> {
-  const { page, currentUserId, recordHistorySnapshots = true } = params;
+  const {
+    page,
+    currentUserId,
+    recordHistorySnapshots = true,
+    targetElementIds,
+    deletedElementIds,
+  } = params;
   if (!isUuid(page.id) || !isUuid(page.journalId)) return;
   const client = requireSupabase();
 
@@ -176,13 +184,18 @@ export async function syncPageElementsRemote(params: {
       existingMap.set(row.id, row);
     }
 
-    const nextIds = new Set(page.objects.map((o) => o.id));
-    const removedIds = Array.from(existingMap.keys()).filter(
-      (id) => !nextIds.has(id)
-    );
+    const presentIds = new Set(page.objects.map((o) => o.id));
+    const removedIds = Array.from(
+      new Set((deletedElementIds ?? []).filter(isUuid))
+    ).filter((id) => !presentIds.has(id) && existingMap.has(id));
 
-    if (page.objects.length > 0) {
-      const rowsToUpsert = page.objects.map((obj) =>
+    const targetIdSet = targetElementIds ? new Set(targetElementIds) : null;
+    const objectsToSync = targetIdSet
+      ? page.objects.filter((obj) => targetIdSet.has(obj.id))
+      : page.objects;
+
+    if (objectsToSync.length > 0) {
+      const rowsToUpsert = objectsToSync.map((obj) =>
         pageObjectToDbRow(obj, page.id, currentUserId)
       );
 

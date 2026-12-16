@@ -29,6 +29,15 @@ export function useJournalEditorSync(
         const store = useEditorStore.getState();
         const active = store.activePage;
         if (!active || active.id !== pageId) return;
+
+        // Ignore Realtime echoes for elements modified or deleted locally while edits are pending/syncing.
+        if (
+          store.deletedElementIds.includes(incomingObj.id) ||
+          store.pendingElementIds.includes(incomingObj.id)
+        ) {
+          return;
+        }
+
         const exists = active.objects.some((o) => o.id === incomingObj.id);
         const nextObjects = exists
           ? active.objects.map((o) => (o.id === incomingObj.id ? incomingObj : o))
@@ -39,6 +48,12 @@ export function useJournalEditorSync(
         const store = useEditorStore.getState();
         const active = store.activePage;
         if (!active || active.id !== pageId) return;
+
+        // Keep elements being edited or re-created locally (e.g. Undo / pending upsert).
+        if (store.pendingElementIds.includes(deletedId)) {
+          return;
+        }
+
         store.applyRemotePagePatch({
           objects: active.objects.filter((o) => o.id !== deletedId),
         });
