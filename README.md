@@ -1,321 +1,260 @@
-# Journal — Phase 1 Technical Architecture & Implementation Plan
+# Everpage (Journal)
 
-An offline-first mobile journaling and digital scrapbooking application built with React Native, Expo, TypeScript, and React Native Skia. Designed to feel like a physical diary—with warm cream and pastel paper textures, handwritten typography, polaroid/taped photos, stickers, sticky notes, and minimal interface chrome.
+A local-first, real-time collaborative digital diary and scrapbooking mobile application built with **React Native**, **Expo**, **TypeScript**, **React Native Skia**, **SQLite**, and **Supabase**.
+
+Designed to feel like a physical keepsake diary—featuring a 3D animated hardcover book login experience, tactile journal covers, cream and patterned paper textures, handwritten typography, polaroid/taped photographs, quantized transparent stickers, sticky notes, pressure-sensitive freehand drawing, PNG export, and multi-user live collaboration.
 
 ---
 
-## Phase 1 Scope
+## Key Features
 
-- Personal journal library with tactile, customizable rounded covers
-- Journal creation and cover customization
-- Freeform visual page editor with minimal chrome
-- Text editing with multiple handwritten/serif/clean fonts and colors
-- Photo insertion and cropping (stored locally via FileSystem)
-- Stickers and sticky notes
-- Paper backgrounds (cream, pastel, lined, grid, dots, scenic themes) and page templates
-- Dragging, resizing, rotating, and layering objects
-- Local autosave and crash recovery
-- Exporting journal pages as high-resolution PNG images
-
-**Out of scope for Phase 1:** Authentication, cloud sync, shared journals, subscriptions, AI features, social feeds, or any backend server.
+- **3D Hardcover Authentication**: Animated physical diary entry (`BlankIntro` → `Journal3D` slide-in → cover opening → inner-page `LoginForm` / `SignupForm`), supporting Email/Password and Google OAuth 2.0 PKCE (`everpage://auth/callback`) with local SQLite credential fallback.
+- **Journal Library & Collaboration Sharing**: Warm off-white shelf dashboard (`src/app/index.tsx`) with dynamic ownership/collaborator filter pills (`All` + friend names), folded-corner `NewJournalCard`, role-aware `JournalActionSheet` (Open, Rename, Customize Cover, Share, Collaborators, Duplicate, Leave, Delete), and owner/editor/viewer permissions.
+- **Freeform Skia Canvas (`1080 × 1520` Logical Space)**: Resolution-independent page coordinate model scaled responsively to any viewport with soft paper grain, lined/grid/dotted patterns, polaroid/taped/rounded photo frames, sticky notes, decorative accents, stickers, text boxes, and freehand ink strokes.
+- **Touch & Handle Manipulation**: UI-thread drag, two-finger pinch-to-resize and rotate, floating transformation boundary handles (Top-Left Delete, Top-Right Lock/Unlock, Bottom-Right Resize & Rotate), layer cycling, drag-to-reorder `LayerPanel`, and multi-step Undo/Redo history.
+- **Dynamic Text Boxes & Keyboard-Aware Toolbar**: Auto-wrapping and height-responsive `fitTextToBox` text layout with font families (`handwriting`, `script`, `serif`, `clean`), alignment, bold/italic/underline/strikethrough, highlight color, line/paragraph spacing, and a formatting bar that docks cleanly above the mobile keyboard when open.
+- **Freehand Drawing & Eraser Engine**: Six instruments (`ballpoint`, `pencil`, `fountain`, `brush`, `highlighter`, `marker`) with pressure-sensitive stroke smoothing, 5 stroke thicknesses, preset + custom color picker, point/stroke eraser modes, zoom-out inspection, and live collaborative stroke broadcasting.
+- **Optimized Sticker Library**: `114` transparent RGBA sticker assets (`512 × 512`, `2.09 MB` total) paired with `128 × 128` thumbnails (`0.38 MB` total) rendered via `expo-image` (`cachePolicy="memory-disk"`, `decodeFormat="argb"`, `recyclingKey`).
+- **Cache-First Performance & Cloud Sync**:
+  - Instant SQLite page opening (`useEditorStore.openPage`) with background timestamp-checked Supabase refresh.
+  - Local-first photo resolution (`Paths.document/journal-assets/...`) with singleflight Supabase Storage (`journal-images`) auto-hydration.
+  - Bounded parallel (`5` workers), incremental frame-batched Skia image decoding with automatic downsampling (`MAX_DISPLAY_IMAGE_EDGE = 1600`) and background preloading for adjacent/frequent pages.
+  - Serialized element sync queue + per-element dirty/deleted tracking (`pendingElementIds`, `deletedElementIds`) so fast edits never snap back and collaborator `INSERT`/`DELETE` events are preserved.
+- **Page Export & Settings**: Offscreen PNG rendering/sharing (`expo-sharing`, `expo-media-library`), profile management with local/cloud avatar sync, appearance preferences, and clean session sign-out.
 
 ---
 
 ## Technology Stack
 
-- **Framework:** React Native with Expo & TypeScript
-- **Navigation:** Expo Router
-- **Canvas Rendering & PNG Export:** React Native Skia (`@shopify/react-native-skia`)
-- **Interactions & Gestures:** React Native Gesture Handler & Reanimated
-- **Editor State:** Zustand
-- **Structured Local Persistence:** SQLite (`expo-sqlite`)
-- **Local Asset Storage:** Expo FileSystem (`expo-file-system`) — images are never stored as binaries in SQLite
-- **Photo Selection:** Expo Image Picker (`expo-image-picker`)
-- **Export / Save / Share:** `expo-sharing` & `expo-media-library`
+| Layer | Technology |
+| :--- | :--- |
+| **App Framework** | React Native (`0.88.1`), Expo (`~58.1.1`), TypeScript (`~6.0.3`), Expo Router (`~58.0.34`) |
+| **Canvas & Image Pipeline** | `@shopify/react-native-skia` (`2.14.0`), `expo-image` (`~58.0.19`), `expo-image-picker`, `expo-image-manipulator` |
+| **Gestures & Animations** | `react-native-gesture-handler` (`~3.3.0`), `react-native-reanimated` (`4.7.1`) |
+| **State Management** | Zustand (`^5.1.0`) — `useAuthStore`, `useLibraryStore`, `useEditorStore` |
+| **Local Persistence** | `expo-sqlite` (`~58.0.18`), `expo-file-system` (`~58.0.16`) |
+| **Backend & Auth** | `@supabase/supabase-js` (`^2.120.0`), Postgres + RLS, Supabase Storage, Realtime, `expo-web-browser`, `expo-linking` |
+| **Export & Device** | `expo-sharing`, `expo-media-library`, `expo-font` |
 
 ---
 
-## Engineering Rules
+## Application Flow
 
-- Use TypeScript throughout with clear, readable syntax (no over-engineered abstractions).
-- Keep components small and reusable.
-- Separate **document data**, **editor state**, **rendering**, and **persistence**.
-- Keep the canvas document model completely independent of Skia or SQLite.
-- Never hardcode journal pages as static mockups or include fake non-functional controls.
-- Do not store image binaries directly in SQLite.
-- Preserve existing working code and never silently drop features.
+### 1. Screen & Navigation Flow
 
----
+```mermaid
+flowchart TD
+    Root["app/_layout.tsx (AuthContext + SQLite + Fonts)"] --> Gate{"Session Authenticated?"}
+    Gate -- "No" --> Auth["/auth (3D Diary Login / Signup / Forgot Password)"]
+    Auth -- "Google OAuth PKCE" --> Callback["/auth/callback (everpage://auth/callback)"]
+    Callback --> Gate
+    Auth -- "Email / Local Auth Success" --> Home
 
-## 1. Architecture Plan
+    Gate -- "Yes" --> Home["/ (Journal Library Dashboard)"]
+    Home --> NewOrEditJournal["/journal/create (Cover, Theme & Settings)"]
+    Home --> Viewer["/journal/[journalId] (Page Carousel & Preloader)"]
+    Home --> Settings["/settings (Profile, Account, Preferences, Logout)"]
 
-The application is organized into four strictly separated layers:
+    Viewer --> Assets["/assets (Stickers & Imported Photo Library)"]
+    Viewer --> Editor["/editor/[pageId] (Skia Freeform Editor)"]
+    Editor --> Assets
+```
 
-1. **Pure Document Layer (`src/document/`)**
-   - Defines canonical page coordinates (fixed logical canvas size: `1080 × 1520` portrait diary page scaled responsively to the device viewport), element models (`text`, `photo`, `sticker`, `sticky_note`), paper backgrounds, and page templates.
-   - Zero imports from Skia, Gesture Handler, Reanimated, or SQLite.
+### 2. Data, Persistence & Rendering Architecture
 
-2. **Editor State Layer (`src/store/`)**
-   - **Zustand** manages the active editing session: current `PageDocument`, selected element ID, active bottom tool sheet (`none`, `text`, `stickers`, `paper`, `templates`, `layers`), undo/redo snapshot history, dirty flag, and autosave status.
-   - Active drag/pinch/rotate transforms run on the UI thread via Reanimated shared values and commit to Zustand once when the gesture ends (`runOnJS`).
+The codebase separates **document definitions**, **editor/library state**, **local persistence**, **Skia canvas rendering**, and **Supabase cloud services** so UI components stay decoupled from backend and canvas internals:
 
-3. **Rendering & Interaction Layer (`src/canvas/` & `src/editor/`)**
-   - **Skia Canvas (`PageSkiaRenderer`)**: Purely renders a `PageDocument` (paper background, subtle grain/grid/ruled lines, soft drop shadows, cropped/framed photos, stickers, sticky notes, and multi-font styled text).
-   - **Gesture & Selection Overlay**: Transparent overlay above the Skia canvas handling tap selection, two-finger pinch/rotate, drag, corner resize handles, and double-tap text editing—keeping selection UI completely separate from the rendered canvas scene.
-   - **PNG Export Pipeline**: Reuses the same Skia scene graph inside an offscreen Skia surface (`Skia.Surface.MakeOffscreen`), encodes to PNG bytes, writes via `expo-file-system`, and saves/shares via `expo-media-library` / `expo-sharing`.
+```mermaid
+flowchart LR
+    Doc["src/document/* (Pure Model: 1080x1520 Types, Factories, TextLayout, Layers, Stickers)"]
+    Store["src/store/* (Zustand: useEditorStore, useLibraryStore, useAuthStore)"]
+    Canvas["src/canvas/* & src/editor/* (SkiaPageCanvas, InteractiveCanvas, SelectionOverlay, StickerBrowser)"]
+    Local["src/storage/* (SQLite journal_app.db + expo-file-system journal-assets/)"]
+    Remote["src/services/* & src/hooks/* (Supabase Auth, Postgres CRUD, Storage, Realtime)"]
 
-4. **Persistence & Asset Layer (`src/storage/`)**
-   - **SQLite (`expo-sqlite`)**: Stores `journals` metadata, `pages` metadata, serialized `PageDocument` JSON, and an uncommitted `draft_json` column for crash recovery.
-   - **FileSystem (`expo-file-system`)**: Stores imported photos under `documentDirectory/journal-assets/<journalId>/<assetId>.jpg` and cached page thumbnails. SQLite stores only relative asset paths/URIs.
-   - **Autosave & Recovery**: Debounced autosave (~800ms after edits) persists a recovery draft and commits to the main page record on explicit save, app backgrounding (`AppState`), or navigation exit.
-
-5. **Navigation & Screens (`src/app/`)**
-   - **Expo Router** stack with minimal interface chrome:
-     - `/` — **Journal Library**: Warm shelf grid of rounded tactile journal covers, `+ New Journal`, and cover customization.
-     - `/journal/[journalId]` — **Journal Overview / Page Browser**: Tactile page grid/book view with smooth transitions, template-based page creation, reorder, and delete.
-     - `/editor/[pageId]` — **Freeform Page Editor**: Full-bleed paper canvas with a floating pill header (back, undo/redo, save status, export) and compact bottom dock (`Text`, `Photo`, `Stickers`, `Notes`, `Paper`, `Templates`).
-
----
-
-## 2. Proposed Folder Structure
-
-```text
-journal/
-├── app.json
-├── package.json
-├── tsconfig.json
-├── assets/
-│   ├── fonts/                     # Handwritten, serif, rounded & clean journal fonts
-│   ├── stickers/                  # Bundled local sticker packs (botanical, cozy, tape, seasonal)
-│   └── textures/                  # Subtle paper grain overlays
-└── src/
-    ├── app/                       # Expo Router routes
-    │   ├── _layout.tsx            # Root providers (GestureHandler, SafeArea, DB init, Fonts)
-    │   ├── index.tsx              # Journal Library screen
-    │   ├── journal/
-    │   │   ├── create.tsx         # New/Edit Journal Cover modal
-    │   │   └── [journalId].tsx    # Journal pages browser
-    │   └── editor/
-    │       ├── [pageId].tsx       # Freeform page editor screen
-    │       └── crop.tsx           # Focused photo crop modal
-    ├── document/                  # Pure document model (rendering-agnostic)
-    │   ├── types.ts               # Journal, PageDocument, PageElement union, PaperStyle
-    │   ├── constants.ts           # Logical canvas dimensions (1080x1520), font & color palettes
-    │   ├── factories.ts           # Create blank/templated pages and default elements
-    │   ├── templates.ts           # Starter scrapbook & bullet-journal page templates
-    │   └── stickers.ts            # Sticker catalog metadata & categories
-    ├── canvas/                    # Skia rendering & export (no Zustand dependency)
-    │   ├── PageSkiaRenderer.tsx   # Renders full PageDocument inside Skia <Canvas> or offscreen
-    │   ├── PaperLayer.tsx         # Cream/pastel fill, grid/dot/lined patterns, paper grain
-    │   ├── ElementRenderer.tsx    # Dispatches photo, sticker, sticky note, text
-    │   ├── TextElementSkia.tsx    # Skia Paragraph API multi-font/color/alignment rendering
-    │   ├── PhotoElementSkia.tsx   # Image crop rect, polaroid/rounded/taped frame & soft shadow
-    │   ├── StickyNoteSkia.tsx     # Pastel note card, tape/pin accent, curled corner & text
-    │   ├── useAssetCache.ts       # Preloads Skia images for local file URIs & bundled stickers
-    │   └── exportPng.ts           # Offscreen Skia snapshot -> PNG file -> share/save
-    ├── editor/                    # Interactive editor UI & gestures
-    │   ├── InteractiveCanvas.tsx  # Viewport scaling + RNGH/Reanimated transform overlay
-    │   ├── SelectionBox.tsx       # Corner resize, rotate knob, quick delete/layer actions
-    │   ├── EditorTopBar.tsx       # Minimal floating back, undo/redo, save status, export
-    │   ├── EditorBottomDock.tsx   # Compact scrapbook tool dock
-    │   ├── TextEditorModal.tsx    # Keyboard-aware handwritten text, font & color picker
-    │   ├── StickerSheet.tsx       # Categorized sticker & washi-tape drawer
-    │   ├── PaperSheet.tsx         # Paper color, pattern (blank/grid/dots/lined) & themes
-    │   ├── TemplateSheet.tsx      # Apply starter layout templates
-    │   └── LayerActionsBar.tsx    # Bring forward, send backward, duplicate, delete
-    ├── library/                   # Journal shelf & cover components
-    │   ├── JournalCoverCard.tsx   # Rounded tactile cover with spine, badge & page count
-    │   ├── CoverCustomizer.tsx    # Cover palette, texture style & title editor
-    │   └── PageThumbnailCard.tsx  # Saved page preview card
-    ├── store/                     # Zustand state management
-    │   ├── useEditorStore.ts      # Active document, selection, history (undo/redo), autosave
-    │   └── useLibraryStore.ts     # Journals list & current journal pages cache
-    └── storage/                   # SQLite & FileSystem persistence
-        ├── db.ts                  # SQLite connection, schema & migrations
-        ├── journalRepo.ts         # CRUD for journals
-        ├── pageRepo.ts            # CRUD, autosave drafts & crash recovery for pages
-        └── assetManager.ts        # Copy picked images to FileSystem, delete orphan assets
+    Doc --> Store
+    Doc --> Canvas
+    Store <--> Canvas
+    Store <--> Local
+    Store <--> Remote
+    Canvas -->|"Missing local image"| Remote
+    Remote -->|"Hydrate to FileSystem + SQLite"| Local
 ```
 
 ---
 
-## 3. Core Document Data Model
+## Core Logics & Pipelines
 
-All spatial coordinates use a fixed logical page coordinate space (`1080 × 1520`) so pages render consistently across device sizes and export cleanly to PNG.
+### 1. Cache-First Page Opening (`useEditorStore.openPage`)
 
-```ts
-// src/document/types.ts
+Opening an editor page avoids blocking the canvas on network requests:
+1. `getPageById(pageId)` reads SQLite immediately (including any crash-recoverable `draft_json` where `draft_updated_at > updated_at`).
+2. If cached data exists, `activePage` and `isLoading: false` are committed at once so `InteractiveCanvas` and `useSkiaImageMap` begin rendering/decoding immediately.
+3. If Supabase is configured and there is no uncommitted local draft (`!hasRecoverableDraft`), `syncPageFromRemote` fetches `fetchPageByIdRemote(pageId)` asynchronously in the background.
+4. `dbRowToPage` computes `updatedAt = max(page.updated_at, elementRows[].updated_at)`. Only when `remotePage.updatedAt > cachedPage.updatedAt` and the user has not started editing (`!isDirty && !hasRecoveredDraft`) is the newer remote state saved to SQLite and patched onto `activePage`. An `openRequestSeq` guard ignores stale responses if the user switches or closes pages mid-flight.
 
-export type CoverStyle = 'linen' | 'leather' | 'pastel' | 'kraft';
+### 2. Local-First Photo Hydration & Parallel Skia Decoding
 
-export interface Journal {
-  id: string;
-  title: string;
-  subtitle?: string;
-  coverColor: string;
-  coverStyle: CoverStyle;
-  accentColor: string;
-  defaultPaper: PaperConfig;
-  createdAt: number;
-  updatedAt: number;
-}
+```mermaid
+sequenceDiagram
+    participant UI as "SkiaPageCanvas / SkiaPagePreview"
+    participant Hook as "useSkiaImageMap"
+    participant Hydrate as "assetHydrationService"
+    participant Disk as "SQLite + FileSystem"
+    participant Cloud as "Supabase Storage (journal-images)"
 
-export type PaperPattern = 'plain' | 'lined' | 'grid' | 'dots';
-
-export interface PaperConfig {
-  backgroundId: string;        // e.g. 'cream-warm', 'blush-pastel', 'midnight-sky'
-  backgroundColor: string;     // base hex color
-  pattern: PaperPattern;
-  patternColor: string;
-  textureOpacity: number;      // 0..1 subtle paper grain intensity
-  themeAssetId?: string;       // optional scenic/illustrated paper background
-}
-
-export interface Transform {
-  x: number;                   // center X in logical canvas units (0..1080)
-  y: number;                   // center Y in logical canvas units (0..1520)
-  width: number;
-  height: number;
-  rotation: number;            // radians
-}
-
-interface BaseElement {
-  id: string;
-  zIndex: number;
-  transform: Transform;
-  opacity: number;
-  locked?: boolean;
-}
-
-export type TextFontId =
-  | 'handwriting'              // e.g. Caveat / Patrick Hand
-  | 'script'                   // e.g. Dancing Script / Homemade Apple
-  | 'serif'                    // e.g. Lora / Playfair Display
-  | 'clean';                   // e.g. Nunito / Plus Jakarta Sans
-
-export interface TextElement extends BaseElement {
-  type: 'text';
-  content: string;
-  fontId: TextFontId;
-  fontSize: number;
-  color: string;
-  align: 'left' | 'center' | 'right';
-  highlightColor?: string;     // subtle marker highlight behind text
-}
-
-export type PhotoFrameStyle = 'clean' | 'rounded' | 'polaroid' | 'taped';
-
-export interface NormalizedCropRect {
-  x: number;                   // 0..1 relative to source image width
-  y: number;                   // 0..1 relative to source image height
-  width: number;               // 0..1
-  height: number;              // 0..1
-}
-
-export interface PhotoElement extends BaseElement {
-  type: 'photo';
-  assetUri: string;            // local FileSystem path relative to app document dir
-  sourceWidth: number;
-  sourceHeight: number;
-  crop: NormalizedCropRect;
-  frameStyle: PhotoFrameStyle;
-  caption?: string;
-}
-
-export interface StickerElement extends BaseElement {
-  type: 'sticker';
-  stickerId: string;           // references bundled sticker catalog
-  flipX?: boolean;
-}
-
-export type StickyNoteStyle = 'classic' | 'torn' | 'taped';
-
-export interface StickyNoteElement extends BaseElement {
-  type: 'sticky_note';
-  text: string;
-  noteColor: string;
-  textColor: string;
-  fontId: TextFontId;
-  style: StickyNoteStyle;
-}
-
-export type PageElement =
-  | TextElement
-  | PhotoElement
-  | StickerElement
-  | StickyNoteElement;
-
-export interface PageDocument {
-  schemaVersion: 1;
-  id: string;
-  journalId: string;
-  orderIndex: number;
-  entryDate: string;           // ISO date string e.g. '2026-12-08'
-  title: string;
-  paper: PaperConfig;
-  elements: PageElement[];
-  thumbnailUri?: string;       // cached FileSystem PNG thumbnail
-  createdAt: number;
-  updatedAt: number;
-}
+    UI->>Hook: Request textures for activePage objects
+    Hook->>Hook: Check LRU skiaImageCache (max 120, max edge 1600px)
+    par Concurrent Worker Pool (max 5 workers)
+        Hook->>Disk: Stickers & on-disk photos decoded first
+        Disk-->>Hook: SkImage -> downsample >1600px -> micro-batch commit
+    and Remote Photos (missing from store or FileSystem)
+        Hook->>Hydrate: resolveOrHydratePhotoAsset(journalId, assetId, storagePath)
+        Note over Hydrate: Deduplicated via inFlightDownloads Map
+        Hydrate->>Cloud: getSignedStorageUrl("journal-images", storagePath)
+        Cloud-->>Hydrate: Signed URL
+        Hydrate->>Disk: File.downloadFileAsync -> upsertLocalAsset -> registerHydratedAsset
+        Hydrate-->>Hook: Decoded & downsampled SkImage -> frame commit
+    end
 ```
 
-### SQLite Schema Summary (`src/storage/db.ts`)
+- **Canonical Storage Paths**: Inserting a photo stores `storagePath` (`<journalId>/<assetId>.<ext>`) inside `PhotoObjectContent` (`src/document/types.ts`) and uploads the matching filename in `useLibraryStore.importPhotoAsset`.
+- **Singleflight Hydration (`src/services/assetHydrationService.ts`)**: `inFlightDownloads` (`Map<string, Promise<LocalAsset | null>>`) ensures rapid page switching or simultaneous viewer previews never download the same photo twice.
+- **Downsampled Display Cache (`src/canvas/useSkiaImageMap.ts`)**: Images larger than `1600px` on the longest edge are resized via `Skia.Surface.MakeOffscreen` + `drawImageRectOptions(FilterMode.Linear, MipmapMode.Linear)` and the oversized source `SkImage` is disposed before caching.
+- **Background Preloading**: `preloadJournalAssets` runs at concurrency `3` from `JournalPageViewerScreen` and `JournalPageEditorScreen`, warming adjacent pages and frequently reused stickers/photos ahead of navigation.
 
-- **`journals`**: `id TEXT PRIMARY KEY, title TEXT, subtitle TEXT, cover_color TEXT, cover_style TEXT, accent_color TEXT, default_paper_json TEXT, created_at INTEGER, updated_at INTEGER`
-- **`pages`**: `id TEXT PRIMARY KEY, journal_id TEXT, order_index INTEGER, entry_date TEXT, title TEXT, document_json TEXT, draft_json TEXT, draft_updated_at INTEGER, thumbnail_uri TEXT, created_at INTEGER, updated_at INTEGER`
+### 3. Sticker Optimization & Picker Pipeline
 
----
+- All `114` PNGs in `assets/stickers/` are downscaled to `512 × 512` max and quantized (`256`-color RGBA `FASTOCTREE` palette + PNG optimization), cutting total size from `25.62 MB` to `2.09 MB` while retaining smooth alpha transparency.
+- Matching `128 × 128` thumbnails live in `assets/sticker-thumbs/` (`0.38 MB` total) and are mapped by `STICKER_THUMBNAIL_MODULES` / `getStickerThumbnailSource` (`src/stickers/stickerModules.ts`).
+- `StickerBrowser.tsx` and `LayerPanel.tsx` render thumbnails using `expo-image` with `cachePolicy="memory-disk"`, `decodeFormat="argb"`, `contentFit="contain"`, `recyclingKey`, and `React.memo` tiles while full-res `512px` assets continue backing the Skia canvas and PNG exports.
 
-## 4. Implementation Workflow & Milestones
+### 4. Multi-User Real-Time Sync & Snap-Back Prevention
 
-### Milestone 1 — Project Setup, Tooling & Foundation
-- Initialize the Expo TypeScript project with Expo Router and install mutually compatible versions of `@shopify/react-native-skia`, `react-native-gesture-handler`, `react-native-reanimated`, `zustand`, `expo-sqlite`, `expo-file-system`, `expo-image-picker`, `expo-sharing`, `expo-media-library`, and `expo-image-manipulator`.
-- Configure custom fonts (`expo-font`), `tsconfig.json`, `expo-dev-client` (required for Skia native builds), and folder scaffolding.
+```mermaid
+flowchart TD
+    Edit["Local Mutation (Drag / Add / Delete / Undo)"] --> Version["Bump pendingVersionById[id] or deletedVersionById[id]"]
+    Version --> Debounce["scheduleDraftSync (SQLite draft + serialized queue)"]
+    SaveBtn["commitSave / closeEditor"] --> Mutex{"Active Sync Running?"}
+    Debounce --> Mutex
+    Mutex -- "Wait for previous finish" --> Upload["syncPageElementsRemote (targetElementIds + explicit deletedElementIds)"]
+    Upload --> Reconcile{"Version unchanged during upload?"}
+    Reconcile -- "Yes" --> Clear["Clear ID from pendingElementIds / deletedElementIds"]
+    Reconcile -- "No (edited mid-flight)" --> Keep["Keep ID protected until next sync completes"]
 
-### Milestone 2 — Document Model & Local Persistence Layer
-- Implement `src/document/` types, paper presets, sticker metadata, and starter templates.
-- Implement SQLite schema/migrations, `journalRepo`, `pageRepo` (with draft/recovery support), and `assetManager` using `expo-file-system`.
-- Seed an initial welcoming sample journal on first launch using real persisted SQLite/FileSystem records.
+    RT["Realtime Postgres Event (useJournalEditorSync)"] --> Check{"ID in pendingElementIds or deletedElementIds?"}
+    Check -- "Yes (self echo or active edit)" --> Drop["Suppress echo (no snap-back)"]
+    Check -- "No (collaborator INSERT/UPDATE/DELETE)" --> Apply["applyRemotePagePatch immediately (even when isDirty = true)"]
+```
 
-### Milestone 3 — Journal Library & Cover Customization
-- Build the tactile Journal Library screen (`JournalCoverCard`), Journal creation/customization screen (`CoverCustomizer`), and Journal page browser with smooth transitions and journal/page CRUD.
-
-### Milestone 4 — Skia Canvas Renderer & Paper System
-- Build `PageSkiaRenderer`, `PaperLayer` (cream/pastel fills, grid/dots/lined patterns, subtle paper grain), `TextElementSkia` (Skia `Paragraph` for multi-line wrapped handwritten fonts), `PhotoElementSkia` (normalized crop + polaroid/taped/rounded frames + soft shadows), `StickerElement`, and `StickyNoteSkia`.
-- Bundle curated local sticker packs and paper themes.
-
-### Milestone 5 — Freeform Gestures, Selection & Editor Tools
-- Wire `useEditorStore` (Zustand + undo/redo stack + debounced autosave).
-- Build `InteractiveCanvas` with RNGH + Reanimated pan/pinch/rotate, `SelectionBox` handles (resize, rotate, layer order, duplicate, delete), `TextEditorModal`, `StickerSheet`, `PaperSheet`, and `TemplateSheet`.
-- Integrate `expo-image-picker` + dedicated `crop.tsx` flow copying cropped/imported photos to `expo-file-system`.
-
-### Milestone 6 — Crash Recovery, Thumbnails & PNG Export
-- Finalize debounced autosave, `AppState` background flush, and recovery restore for uncommitted `draft_json`.
-- Implement offscreen Skia PNG export (`exportPng.ts`) for both page thumbnails and high-resolution user export (Save to Gallery / Share).
-- Verify all interactive controls, persistence flows, and native builds end to end.
+- **Stable Template UUIDs**: `src/document/templates.ts` uses `generateId(...)` (UUID v4) so template stickers/notes keep stable IDs between local state and PostgreSQL `elements`.
+- **Serialized Queue**: `draftTimer`, `commitSave`, and `closeEditor` share `runSerializedSync` so background autosaves never race ahead of or overlap an explicit manual save.
+- **Explicit Deletion List**: `syncPageElementsRemote` deletes only explicit `deletedElementIds` rather than treating any remote row absent from `page.objects` as deleted—preventing local saves from erasing a collaborator's concurrent insert.
 
 ---
 
-## 5. Technical Risks & Mitigations
+## Module Guide
 
-1. **Expo Go vs. Native Dev Build for React Native Skia**
-   - *Risk:* `@shopify/react-native-skia` requires native code outside standard Expo Go.
-   - *Mitigation:* Lock SDK-compatible package versions via `npx expo install` and configure `expo-dev-client` early in Milestone 1.
+### `src/app/` — Expo Router Screens & Layouts
+- `_layout.tsx`: Root wrapper initializing SQLite (`getDatabase`), `AuthProvider`, font loading, `GestureHandlerRootView`, `SafeAreaProvider`, and session-guarded route redirects.
+- `index.tsx`: Home **Journal Library** screen with owner/shared category filtering, search, `NewJournalCard`, responsive cover grid, and quick action sheets.
+- `auth/` (`_layout.tsx`, `index.tsx`, `callback.tsx`): 3D animated diary authentication entry and OAuth deep-link callback route (`everpage://auth/callback`).
+- `journal/create.tsx`: Journal creation and cover/theme/sharing settings modal.
+- `journal/[journalId].tsx`: Horizontal `FlatList` page carousel using `SkiaPagePreview`, page creation from templates, deletion, and background `preloadJournalAssets`.
+- `editor/[pageId].tsx`: Full-screen visual page editor combining `InteractiveCanvas`, `ContextualObjectBar`, `TextFormattingToolbar`, `DrawingToolbar`, `LayerPanel`, `StickerBrowser`, and PNG export/share controls.
+- `assets.tsx`: Tabbed browser for bundled stickers and local imported journal photos.
+- `settings.tsx` & `src/settings/`: Profile card & modal editor, journal overview links, preferences, and confirmation-guarded sign out.
 
-2. **Skia Multi-Font Text Layout & Inline Editing Sync**
-   - *Risk:* Skia renders text via `Skia.Paragraph`, which has no native OS text cursor/keyboard input; mismatches with native `TextInput` cause layout jumps.
-   - *Mitigation:* Load the exact same `.ttf`/`.otf` files into both `expo-font` and Skia's `SkTypefaceFontProvider`, edit in a warm keyboard-aware modal/overlay, and render with explicit logical width and line-height metrics.
+### `src/auth/` & `src/contexts/` — Authentication & 3D Entry
+- `contexts/AuthContext.tsx` & `store/useAuthStore.ts`: Manages session restoration (`INITIAL_SESSION`, `SIGNED_IN`, `SIGNED_OUT`), Supabase profile syncing, and fallback local auth state.
+- `auth/googleAuth.ts`: Supabase-managed Google OAuth PKCE flow via `expo-web-browser` + `expo-linking`.
+- `auth/passwordHash.ts`: Local salted PBKDF2-style/SHA hashing helper for offline auth records.
+- `auth/components/`: Modular 3D book UI (`BlankIntro`, `Journal3D`, `JournalCover`, `JournalSpine`, `JournalPages`, `JournalShadow`, `AuthenticationExperience`, `AuthenticationPage`, `LoginForm`, `SignupForm`, `ForgotPassword`, `GoogleAuthButton`).
 
-3. **Photo Memory Usage & Android Bitmap Limits**
-   - *Risk:* High-resolution camera images (12–48MP) can trigger OOM errors during Skia decoding or offscreen export.
-   - *Mitigation:* Downscale imported photos (e.g., max `2048px` longest edge) in `assetManager.ts` upon import before saving to `expo-file-system`, and scope the Skia image cache to the active page.
+### `src/document/` — Rendering-Agnostic Document Model
+- `types.ts`: Canonical interfaces (`Journal`, `JournalPage`, `PageObject` union of `text | photo | sticker | sticky_note | drawing | decorative`, `LocalAsset`, permissions, user preferences).
+- `constants.ts`: `LOGICAL_PAGE_DIMENSIONS` (`1080 × 1520`), paper backgrounds, ink palettes, sticky note palettes, font options.
+- `factories.ts`: `generateUuid`, `generateId`, and object/page/journal constructors (preserving `PhotoObjectContent.storagePath`).
+- `templates.ts`: Pre-built diary/scrapbook page layouts with UUID element IDs.
+- `textLayout.ts`: Word-wrapping and auto-fit text measurement (`fitTextToBox`) keeping text readable inside resized bounds.
+- `layers.ts`: Predictable z-order normalization (`normalizeLayerOrder`), hit-testing (`findOverlappingObjects`), bring forward/back/front/back, and top-to-bottom drag reordering helpers.
+- `stickers.ts` & `decoratives.ts`: Metadata, categories, search helpers, and decorative vector definitions.
 
-4. **Offscreen PNG Export Parity & Asset Readiness**
-   - *Risk:* Offscreen `Skia.Surface.MakeOffscreen` snapshots can drop images or fonts if assets are not loaded synchronously before draw.
-   - *Mitigation:* Pre-resolve and await all `SkImage` assets and `SkTypeface` fonts in `exportPng.ts` prior to invoking the shared `renderPageToCanvas()` routine.
+### `src/canvas/` — Skia Rendering Engine
+- `SkiaPageCanvas.tsx`: Core Skia `<Canvas>` renderer drawing paper fills/patterns, ordered `SkiaObjectNode` children, local live drawing strokes (`liveStrokeSvgPath`), and remote collaborator live strokes.
+- `SkiaPagePreview.tsx`: Lightweight thumbnail/preview wrapper used by the page carousel.
+- `SkiaObjectNode.tsx`: Renders photos (cropped/framed), stickers (with `flipX`), sticky notes, decorative elements, freehand strokes, and wrapped/decorated text boxes.
+- `skiaHelpers.ts`: Shared Skia path, shadow, and background pattern builders.
+- `useSkiaImageMap.ts`: Parallel, incremental, downsampled Skia image loader + LRU texture cache + `preloadJournalAssets`.
 
-5. **Gesture Handler vs. Reanimated Thread Synchronization**
-   - *Risk:* Updating Zustand on every gesture frame causes JS bridge stutter.
-   - *Mitigation:* Update Reanimated `SharedValue`s on the UI thread during active gestures and commit final transforms to Zustand once on gesture end.
- 
+### `src/editor/` & `src/drawing/` — Interactive Canvas, Tools & Ink
+- `InteractiveCanvas.tsx`: Scales `1080 × 1520` logical space to stage bounds, routes one-finger pan / two-finger pinch-rotate / tap hit-testing / canvas zoom, and prevents pointer gestures from scrolling parent views.
+- `SelectionOverlay.tsx`: Reanimated-synchronized bounding box with Top-Left Delete, Top-Right Lock/Unlock, Bottom-Right Resize+Rotate handle, and 8-point text box resize handles.
+- `InlineTextEditor.tsx` & `TextFormattingToolbar.tsx`: Mobile text input overlay paired with a keyboard-tracking horizontal formatting bar.
+- `ContextualObjectBar.tsx` & `LayerPanel.tsx`: Selected-element quick actions (layer order, lock, duplicate, frame style, overlap cycle, rename) and drag-reorderable layer drawer.
+- `StickerBrowser.tsx` & `src/stickers/stickerModules.ts`: Category-filtered collections collage & sticker picker backed by `128px` thumbnails and `expo-image`.
+- `drawing/tools.ts`, `strokeSmoothing.ts`, `eraserEngine.ts`, `drawingPersistence.ts`, `collaboration.ts` & `editor/drawing/`: Brush configs, Catmull-Rom/pressure path smoothing, stroke/point erasure, batched stroke commits, and live stroke broadcast.
+
+### `src/store/` — Zustand State Stores
+- `useAuthStore.ts`: Active session, sign-in/sign-up actions, profile sync.
+- `useLibraryStore.ts`: Journals, pages index, local assets cache, photo import + Storage upload, sharing/member management.
+- `useEditorStore.ts`: Cache-first `openPage`, undo/redo stacks, per-element `pendingElementIds` / `deletedElementIds` tracking, serialized `runSerializedSync`, draft recovery, `commitSave`, `closeEditor`.
+
+### `src/storage/` — Local Persistence (`expo-sqlite` + `expo-file-system`)
+- `db.ts`: SQLite initialization (`WAL` mode, foreign keys) for tables `journals`, `pages`, `local_assets`, `user_profile`, `user_preferences`, `auth_users`, `auth_sessions`, `supabase_kv`.
+- `journalRepo.ts`, `pageRepo.ts`, `authRepo.ts`: Typed local CRUD and `draft_json` recovery storage.
+- `assetManager.ts`: Stores/deletes binary photos under `Paths.document/journal-assets/<journalId>/`, resolves canonical storage paths, checks disk existence (`hasLocalAssetFile`), and upserts `local_assets` metadata.
+
+### `src/services/`, `src/hooks/`, `src/lib/` — Cloud Sync & Storage
+- `lib/supabase.ts` & `types/database.ts`: Typed Supabase client with persistent local session adapter (`supabase_kv`).
+- `services/authService.ts`, `journalService.ts`, `pageService.ts`, `mappers.ts`, `retry.ts`: Remote auth, sharing/invites, journal/page/element CRUD, timestamp resolution, and exponential retry helpers.
+- `services/storageService.ts` & `services/assetHydrationService.ts`: Signed URL generation, bucket uploads (`journal-images`), and singleflight cache-aside photo hydration.
+- `services/realtimeService.ts`, `hooks/useJournalEditorSync.ts`, `hooks/useJournals.ts`: Library-level and page-level Postgres Changes + Broadcast subscriptions with echo filtering.
+
+---
+
+## Database Schema (Local SQLite & Supabase)
+
+- **SQLite (`src/storage/db.ts`)**: `journals`, `pages` (includes `document_json`, `draft_json`, `draft_updated_at`), `local_assets` (file paths & dimensions only—never image BLOBs), `user_profile`, `user_preferences`, `auth_users`, `auth_sessions`, `supabase_kv`.
+- **Supabase PostgreSQL (`supabase/migrations/`)**:
+  - `profiles` — User profiles linked to `auth.users`
+  - `journals`, `journal_members`, `journal_settings` — Multi-user ownership, roles (`owner`/`editor`/`viewer`), and granular edit/delete permissions enforced by RLS
+  - `pages`, `elements`, `element_history` — Persisted page documents, individual canvas rows (`text`, `image`, `sticker`, `sticky_note`, `drawing`, `decorative`), and edit snapshots
+  - **Storage Bucket**: Private `journal-images` bucket (`<journalId>/<assetId>.<ext>`) protected by journal membership RLS policies
+
+---
+
+## Setup & Running Locally
+
+### Prerequisites
+- Node.js 20+
+- Android SDK / emulator or physical Android device (native development build required for React Native Skia)
+- Supabase project (optional for pure local mode; required for auth, collaboration, and cloud media sync)
+
+### Environment Variables
+Copy `.env.example` to `.env` (and configure OAuth IDs in `.env.local` if using Google Sign-In):
+
+```env
+EXPO_PUBLIC_SUPABASE_URL=https://your-project.supabase.co
+EXPO_PUBLIC_SUPABASE_ANON_KEY=your-anon-key
+```
+
+### Commands
+
+```bash
+# Install dependencies
+npm install
+
+# Run on Android (native dev build required for Skia & custom scheme everpage://)
+npx expo run:android
+
+# Run on Android in release mode (bundles sticker assets natively without Metro HTTP latency)
+npx expo run:android --variant release
+
+# Start Metro bundler
+npm start
+
+# Type-check & lint
+npx tsc --noEmit
+npx expo lint
+```
