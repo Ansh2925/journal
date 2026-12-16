@@ -39,6 +39,7 @@ export type SaveStatus = 'idle' | 'saving' | 'saved' | 'error';
 
 const MAX_HISTORY = 30;
 let draftTimer: ReturnType<typeof setTimeout> | null = null;
+let openRequestSeq = 0;
 
 function clearDraftTimer(): void {
   if (draftTimer) {
@@ -144,6 +145,68 @@ export const useEditorStore = create<EditorState>((set, get) => {
     }, 950);
   }
 
+  async function syncPageFromRemote(
+    pageId: string,
+    requestId: number,
+    cachedPage: JournalPage | null
+  ): Promise<void> {
+    if (!isSupabaseConfigured()) return;
+    try {
+      const remotePage = await fetchPageByIdRemote(pageId);
+      if (requestId !== openRequestSeq) return;
+
+      if (!remotePage) {
+        if (!cachedPage) {
+          set({ activePage: null, isLoading: false, isDirty: false });
+        }
+        return;
+      }
+
+      if (cachedPage) {
+        const state = get();
+        if (
+          state.activePage?.id !== pageId ||
+          state.isDirty ||
+          state.hasRecoveredDraft
+        ) {
+          return;
+        }
+        if (remotePage.updatedAt <= cachedPage.updatedAt) {
+          return;
+        }
+      }
+
+      await savePage(remotePage);
+      if (requestId !== openRequestSeq) return;
+
+      const latest = get();
+      if (cachedPage && (latest.activePage?.id !== pageId || latest.isDirty || latest.hasRecoveredDraft)) {
+        return;
+      }
+
+      const nextSelectedId =
+        latest.selectedObjectId &&
+        remotePage.objects.some((obj) => obj.id === latest.selectedObjectId)
+          ? latest.selectedObjectId
+          : null;
+
+      set({
+        activePage: remotePage,
+        selectedObjectId: nextSelectedId,
+        past: [],
+        future: [],
+        isLoading: false,
+        isDirty: false,
+        saveStatus: 'saved',
+        hasRecoveredDraft: false,
+      });
+    } catch {
+      if (!cachedPage && requestId === openRequestSeq) {
+        set({ activePage: null, isLoading: false, isDirty: false });
+      }
+    }
+  }
+
   return {
     activePage: null,
     selectedObjectId: null,
@@ -156,43 +219,45 @@ export const useEditorStore = create<EditorState>((set, get) => {
     activeToolSheet: 'none',
 
     openPage: async (pageId: string) => {
+      const requestId = ++openRequestSeq;
       clearDraftTimer();
       set({ isLoading: true, selectedObjectId: null, activeToolSheet: 'none' });
-      const loaded = await getPageById(pageId);
 
-      let resolvedPage = loaded
-        ? loaded.hasRecoverableDraft && loaded.draftPage
+      const loaded = await getPageById(pageId);
+      if (requestId !== openRequestSeq) return;
+
+      const hasDraft = Boolean(loaded?.hasRecoverableDraft);
+      const cachedPage = loaded
+        ? hasDraft && loaded.draftPage
           ? loaded.draftPage
           : loaded.page
         : null;
 
-      if (isSupabaseConfigured() && !loaded?.hasRecoverableDraft) {
-        try {
-          const remotePage = await fetchPageByIdRemote(pageId);
-          if (remotePage) {
-            resolvedPage = remotePage;
-            await savePage(remotePage);
-          }
-        } catch {
-          // Offline or unauthenticated fallback to SQLite cache
+      if (cachedPage) {
+        // Render cached SQLite page immediately so canvas & image decoding start at once.
+        set({
+          activePage: cachedPage,
+          past: [],
+          future: [],
+          isLoading: false,
+          isDirty: hasDraft,
+          saveStatus: hasDraft ? 'idle' : 'saved',
+          hasRecoveredDraft: hasDraft,
+        });
+
+        if (!hasDraft && isSupabaseConfigured()) {
+          void syncPageFromRemote(pageId, requestId, cachedPage);
         }
+        return;
       }
 
-      if (!resolvedPage) {
+      // Cold-cache fallback (e.g. shared/remote page not yet in SQLite)
+      if (!isSupabaseConfigured()) {
         set({ activePage: null, isLoading: false, isDirty: false });
         return;
       }
 
-      const hasDraft = Boolean(loaded?.hasRecoverableDraft);
-      set({
-        activePage: resolvedPage,
-        past: [],
-        future: [],
-        isLoading: false,
-        isDirty: hasDraft,
-        saveStatus: hasDraft ? 'idle' : 'saved',
-        hasRecoveredDraft: hasDraft,
-      });
+      await syncPageFromRemote(pageId, requestId, null);
     },
 
     applyRemotePagePatch: (patch) => {
@@ -529,6 +594,7 @@ export const useEditorStore = create<EditorState>((set, get) => {
     },
 
     closeEditor: async () => {
+      openRequestSeq += 1;
       clearDraftTimer();
       const { activePage, isDirty } = get();
       if (activePage && isDirty) {

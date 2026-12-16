@@ -156,6 +156,12 @@ export function dbRowToPage(row: PageDbRow, elementRows: ElementDbRow[]): Journa
     .map(dbRowToPageObject)
     .sort((a, b) => a.layerOrder - b.layerOrder);
 
+  const pageUpdatedAt = Date.parse(row.updated_at) || 0;
+  const maxElementUpdatedAt = elementRows.reduce(
+    (max, el) => Math.max(max, Date.parse(el.updated_at) || 0),
+    0
+  );
+
   return {
     schemaVersion: 1,
     id: row.id,
@@ -173,7 +179,7 @@ export function dbRowToPage(row: PageDbRow, elementRows: ElementDbRow[]): Journa
       },
     objects,
     createdAt: Date.parse(row.created_at) || Date.now(),
-    updatedAt: Date.parse(row.updated_at) || Date.now(),
+    updatedAt: Math.max(pageUpdatedAt, maxElementUpdatedAt) || Date.now(),
   };
 }
 
