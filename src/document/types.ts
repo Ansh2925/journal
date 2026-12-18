@@ -1,5 +1,7 @@
 export type CoverStyle = 'linen' | 'leather' | 'pastel' | 'kraft';
 
+export type CoverType = 'palette' | 'preset' | 'custom';
+
 export type PaperPattern = 'plain' | 'lined' | 'grid' | 'dots';
 
 export type PageType = 'freeform' | 'diary' | 'scrapbook' | 'bullet';
@@ -107,6 +109,8 @@ export interface Journal {
   coverStyle: CoverStyle;
   coverColor: string;
   accentColor: string;
+  coverId?: string;
+  coverType?: CoverType;
   coverImageUri?: string;
   defaultBackground: PaperBackground;
   pageIds: string[];

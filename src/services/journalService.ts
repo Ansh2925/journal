@@ -201,6 +201,8 @@ export async function updateJournalRemote(journal: Journal): Promise<void> {
       title: payload.title,
       description: payload.description,
       cover_url: payload.cover_url,
+      cover_id: payload.cover_id,
+      cover_type: payload.cover_type,
       visibility: payload.visibility,
       metadata: payload.metadata,
     })

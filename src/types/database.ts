@@ -57,6 +57,8 @@ export type Database = {
           title: string;
           description: string | null;
           cover_url: string | null;
+          cover_id: string | null;
+          cover_type: string;
           visibility: JournalVisibilityDb;
           metadata: Json;
           created_at: string;
@@ -69,6 +71,8 @@ export type Database = {
           title: string;
           description?: string | null;
           cover_url?: string | null;
+          cover_id?: string | null;
+          cover_type?: string;
           visibility?: JournalVisibilityDb;
           metadata?: Json;
           created_at?: string;
@@ -80,6 +84,8 @@ export type Database = {
           title?: string;
           description?: string | null;
           cover_url?: string | null;
+          cover_id?: string | null;
+          cover_type?: string;
           visibility?: JournalVisibilityDb;
           metadata?: Json;
           created_at?: string;

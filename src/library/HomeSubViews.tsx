@@ -9,6 +9,7 @@ import {
   View,
 } from 'react-native';
 import { Journal, UserProfile } from '@/document/types';
+import { JournalCoverArtwork } from '@/library/JournalCoverArtwork';
 import { DIARY_THEME } from '@/theme/diaryTheme';
 
 interface SharedJournalsSectionProps {
@@ -49,8 +50,12 @@ export function SharedJournalsSection({
             onPress={() => onOpenJournal(journal)}
             style={styles.rowCard}
           >
-            <View
-              style={[styles.miniCover, { backgroundColor: journal.coverColor }]}
+            <JournalCoverArtwork
+              coverId={journal.coverId}
+              coverType={journal.coverType}
+              coverImageUri={journal.coverImageUri}
+              coverColor={journal.coverColor}
+              style={styles.miniCover}
             />
             <View style={{ flex: 1 }}>
               <Text style={styles.rowTitle}>{journal.title}</Text>
@@ -94,8 +99,12 @@ export function SharedJournalsSection({
             onPress={() => onOpenJournal(journal)}
             style={styles.rowCard}
           >
-            <View
-              style={[styles.miniCover, { backgroundColor: journal.coverColor }]}
+            <JournalCoverArtwork
+              coverId={journal.coverId}
+              coverType={journal.coverType}
+              coverImageUri={journal.coverImageUri}
+              coverColor={journal.coverColor}
+              style={styles.miniCover}
             />
             <View style={{ flex: 1 }}>
               <Text style={styles.rowTitle}>{journal.title}</Text>
@@ -281,8 +290,9 @@ const styles = StyleSheet.create({
   },
   miniCover: {
     width: 40,
-    height: 54,
+    height: 56,
     borderRadius: 8,
+    overflow: 'hidden',
     borderWidth: 1,
     borderColor: 'rgba(0,0,0,0.08)',
   },

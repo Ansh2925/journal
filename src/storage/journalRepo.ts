@@ -2,6 +2,7 @@ import { PAPER_BACKGROUNDS } from '@/document/constants';
 import { DEFAULT_OWNER_PERMISSIONS } from '@/document/factories';
 import {
   CoverStyle,
+  CoverType,
   Journal,
   JournalCollaborator,
   JournalPermissions,
@@ -21,6 +22,8 @@ interface JournalRow {
   cover_style: string;
   cover_color: string;
   accent_color: string;
+  cover_id?: string | null;
+  cover_type?: string | null;
   default_background_json: string;
   page_ids_json: string;
   metadata_json: string | null;
@@ -30,6 +33,8 @@ interface JournalRow {
 
 interface JournalMetadataBlob {
   journalType?: JournalTypeLabel;
+  coverId?: string;
+  coverType?: CoverType;
   coverImageUri?: string;
   ownerId?: string;
   ownerName?: string;
@@ -72,6 +77,12 @@ function rowToJournal(row: JournalRow): Journal {
   const meta = safeParseJson<JournalMetadataBlob>(row.metadata_json, {});
   const isShared = Boolean(meta.isSharedWithMe);
 
+  const resolvedCoverId = row.cover_id ?? meta.coverId ?? undefined;
+  const resolvedCoverType: CoverType =
+    (row.cover_type as CoverType | undefined) ??
+    meta.coverType ??
+    (resolvedCoverId ? 'preset' : meta.coverImageUri ? 'custom' : 'palette');
+
   return {
     id: row.id,
     title: row.title,
@@ -80,6 +91,8 @@ function rowToJournal(row: JournalRow): Journal {
     coverStyle: row.cover_style as CoverStyle,
     coverColor: row.cover_color,
     accentColor: row.accent_color,
+    coverId: resolvedCoverId,
+    coverType: resolvedCoverType,
     coverImageUri: meta.coverImageUri,
     defaultBackground: safeParseJson<PaperBackground>(
       row.default_background_json,
@@ -111,6 +124,8 @@ function rowToJournal(row: JournalRow): Journal {
 function serializeMetadata(journal: Journal): string {
   const meta: JournalMetadataBlob = {
     journalType: journal.journalType,
+    coverId: journal.coverId,
+    coverType: journal.coverType,
     coverImageUri: journal.coverImageUri,
     ownerId: journal.ownerId ?? 'local-user',
     ownerName: journal.ownerName ?? DEFAULT_PROFILE.displayName,
@@ -142,17 +157,23 @@ export async function getJournalById(journalId: string): Promise<Journal | null>
 export async function saveJournal(journal: Journal): Promise<void> {
   const db = await getDatabase();
   const metadataJson = serializeMetadata(journal);
+  const resolvedCoverType: CoverType =
+    journal.coverType ??
+    (journal.coverId ? 'preset' : journal.coverImageUri ? 'custom' : 'palette');
   await db.runAsync(
     `INSERT INTO journals (
       id, title, subtitle, cover_style, cover_color, accent_color,
-      default_background_json, page_ids_json, metadata_json, created_at, updated_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      cover_id, cover_type, default_background_json, page_ids_json,
+      metadata_json, created_at, updated_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT(id) DO UPDATE SET
       title = excluded.title,
       subtitle = excluded.subtitle,
       cover_style = excluded.cover_style,
       cover_color = excluded.cover_color,
       accent_color = excluded.accent_color,
+      cover_id = excluded.cover_id,
+      cover_type = excluded.cover_type,
       default_background_json = excluded.default_background_json,
       page_ids_json = excluded.page_ids_json,
       metadata_json = excluded.metadata_json,
@@ -163,6 +184,8 @@ export async function saveJournal(journal: Journal): Promise<void> {
     journal.coverStyle,
     journal.coverColor,
     journal.accentColor,
+    journal.coverId ?? null,
+    resolvedCoverType,
     JSON.stringify(journal.defaultBackground),
     JSON.stringify(journal.pageIds),
     metadataJson,

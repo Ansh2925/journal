@@ -4,6 +4,7 @@ import { getStickerById } from './stickers';
 import { getTemplateById } from './templates';
 import {
   CoverStyle,
+  CoverType,
   DecorativeObject,
   DecorativeVariant,
   DrawingObject,
@@ -67,6 +68,8 @@ export interface CreateJournalInput {
   coverStyle?: CoverStyle;
   coverColor?: string;
   accentColor?: string;
+  coverId?: string;
+  coverType?: CoverType;
   coverImageUri?: string;
   defaultBackground?: PaperBackground;
   ownerId?: string;
@@ -89,6 +92,10 @@ export function createJournal(input: CreateJournalInput): Journal {
     coverStyle: input.coverStyle ?? defaultPreset.coverStyle,
     coverColor: input.coverColor ?? defaultPreset.coverColor,
     accentColor: input.accentColor ?? defaultPreset.accentColor,
+    coverId: input.coverId,
+    coverType:
+      input.coverType ??
+      (input.coverId ? 'preset' : input.coverImageUri ? 'custom' : 'palette'),
     coverImageUri: input.coverImageUri,
     defaultBackground: input.defaultBackground ?? PAPER_BACKGROUNDS[0],
     pageIds: [],

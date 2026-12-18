@@ -12,13 +12,23 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { COVER_PRESETS, PAPER_BACKGROUNDS } from '@/document/constants';
+import {
+  DEFAULT_COVER,
+  DEFAULT_COVER_ID,
+  JOURNAL_COVER_ASPECT_RATIO,
+  JournalCoverAsset,
+  resolveCoverAsset,
+} from '@/document/covers';
 import { PAGE_TEMPLATES } from '@/document/templates';
 import {
   CoverStyle,
+  CoverType,
   Journal,
   JournalTypeLabel,
   PaperBackground,
 } from '@/document/types';
+import { CoverGallery } from '@/library/CoverGallery';
+import { JournalCoverArtwork } from '@/library/JournalCoverArtwork';
 import { useLibraryStore } from '@/store/useLibraryStore';
 import { DIARY_THEME, getTextColorForBackground } from '@/theme/diaryTheme';
 
@@ -71,13 +81,29 @@ function JournalCoverSettingsForm({
     existingJournal?.journalType ?? 'Personal Diary'
   );
   const [coverStyle, setCoverStyle] = useState<CoverStyle>(
-    existingJournal?.coverStyle ?? COVER_PRESETS[0].coverStyle
+    existingJournal?.coverStyle ?? DEFAULT_COVER.defaultCoverStyle
   );
   const [coverColor, setCoverColor] = useState(
-    existingJournal?.coverColor ?? COVER_PRESETS[0].coverColor
+    existingJournal?.coverColor ?? DEFAULT_COVER.fallbackColor
   );
   const [accentColor, setAccentColor] = useState(
-    existingJournal?.accentColor ?? COVER_PRESETS[0].accentColor
+    existingJournal?.accentColor ?? DEFAULT_COVER.recommendedAccent
+  );
+  const initialCoverType: CoverType = existingJournal
+    ? existingJournal.coverType ??
+      (existingJournal.coverId
+        ? 'preset'
+        : existingJournal.coverImageUri
+          ? 'custom'
+          : 'palette')
+    : 'preset';
+  const [coverType, setCoverType] = useState<CoverType>(initialCoverType);
+  const [selectedCoverId, setSelectedCoverId] = useState<string | null>(
+    existingJournal
+      ? initialCoverType === 'preset'
+        ? resolveCoverAsset(existingJournal.coverId).id
+        : existingJournal.coverId ?? null
+      : DEFAULT_COVER_ID
   );
   const [defaultBackground, setDefaultBackground] = useState<PaperBackground>(
     existingJournal?.defaultBackground ?? PAPER_BACKGROUNDS[0]
@@ -87,11 +113,27 @@ function JournalCoverSettingsForm({
   );
   const [isSaving, setIsSaving] = useState(false);
 
-  const previewTextColor = getTextColorForBackground(coverColor);
+  const hasCoverArtwork =
+    (coverType === 'preset' && Boolean(selectedCoverId)) ||
+    (coverType === 'custom' && Boolean(existingJournal?.coverImageUri));
+  const previewTextColor = hasCoverArtwork
+    ? DIARY_THEME.inkPrimary
+    : getTextColorForBackground(coverColor);
+
+  function handleSelectCover(cover: JournalCoverAsset) {
+    setSelectedCoverId(cover.id);
+    setCoverType('preset');
+    setCoverColor(cover.fallbackColor);
+    setAccentColor(cover.recommendedAccent);
+  }
 
   async function handleSave() {
     if (isSaving) return;
     setIsSaving(true);
+    const resolvedCoverId =
+      coverType === 'preset'
+        ? resolveCoverAsset(selectedCoverId).id
+        : undefined;
     try {
       if (existingJournal) {
         await updateJournalSettings({
@@ -102,6 +144,8 @@ function JournalCoverSettingsForm({
           coverStyle,
           coverColor,
           accentColor,
+          coverId: resolvedCoverId,
+          coverType,
           defaultBackground,
         });
         router.back();
@@ -113,6 +157,8 @@ function JournalCoverSettingsForm({
           coverStyle,
           coverColor,
           accentColor,
+          coverId: resolvedCoverId,
+          coverType,
           defaultBackground,
           initialTemplateId,
         });
@@ -168,30 +214,74 @@ function JournalCoverSettingsForm({
       >
         {/* Live cover preview */}
         <View style={styles.previewWrapper}>
-          <View style={[styles.previewBook, { backgroundColor: coverColor }]}>
-            <View style={[styles.previewSpine, { backgroundColor: accentColor }]} />
-            <View style={[styles.previewRibbon, { backgroundColor: accentColor }]} />
-            <Text style={[styles.previewStyleTag, { color: previewTextColor }]}>
-              {coverStyle.toUpperCase()}
-            </Text>
-            <View>
-              <Text
-                numberOfLines={2}
-                style={[styles.previewTitle, { color: previewTextColor }]}
-              >
-                {title.trim() || 'My Quiet Diary'}
-              </Text>
-              {subtitle.trim() ? (
-                <Text
-                  numberOfLines={1}
-                  style={[styles.previewSubtitle, { color: previewTextColor }]}
+          <View style={styles.previewShadow}>
+            <JournalCoverArtwork
+              coverId={selectedCoverId}
+              coverType={coverType}
+              coverImageUri={existingJournal?.coverImageUri}
+              coverColor={coverColor}
+              style={styles.previewBook}
+            >
+              {coverStyle === 'linen' ? (
+                <View style={styles.previewSpiralColumn} pointerEvents="none">
+                  {[0, 1, 2, 3, 4, 5, 6, 7].map((ring) => (
+                    <View
+                      key={ring}
+                      style={[styles.previewSpiralRing, { borderColor: accentColor }]}
+                    />
+                  ))}
+                </View>
+              ) : (
+                <View
+                  pointerEvents="none"
+                  style={[styles.previewSpine, { backgroundColor: accentColor }]}
+                />
+              )}
+              <View
+                pointerEvents="none"
+                style={[styles.previewRibbon, { backgroundColor: accentColor }]}
+              />
+
+              <View style={styles.previewTopRow} pointerEvents="none">
+                <View
+                  style={
+                    hasCoverArtwork ? styles.previewTagPill : undefined
+                  }
                 >
-                  {subtitle.trim()}
+                  <Text style={[styles.previewStyleTag, { color: previewTextColor }]}>
+                    {coverStyle.toUpperCase()}
+                  </Text>
+                </View>
+              </View>
+
+              <View
+                style={hasCoverArtwork ? styles.previewTitlePlate : undefined}
+                pointerEvents="none"
+              >
+                <Text
+                  numberOfLines={2}
+                  style={[styles.previewTitle, { color: previewTextColor }]}
+                >
+                  {title.trim() || 'My Quiet Diary'}
                 </Text>
-              ) : null}
-            </View>
+                {subtitle.trim() ? (
+                  <Text
+                    numberOfLines={1}
+                    style={[styles.previewSubtitle, { color: previewTextColor }]}
+                  >
+                    {subtitle.trim()}
+                  </Text>
+                ) : null}
+              </View>
+            </JournalCoverArtwork>
           </View>
         </View>
+
+        {/* Predefined cover gallery */}
+        <CoverGallery
+          selectedCoverId={coverType === 'preset' ? selectedCoverId : null}
+          onSelectCover={handleSelectCover}
+        />
 
         {/* Title & subtitle */}
         <View style={styles.section}>
@@ -218,7 +308,22 @@ function JournalCoverSettingsForm({
 
         {/* Cover color presets */}
         <View style={styles.section}>
-          <Text style={styles.sectionLabel}>Cover Palette</Text>
+          <View style={styles.sectionHeaderRow}>
+            <Text style={[styles.sectionLabel, { marginBottom: 0 }]}>Cover Palette</Text>
+            {coverType !== 'palette' ? (
+              <Pressable
+                onPress={() => {
+                  setCoverType('palette');
+                  setSelectedCoverId(null);
+                }}
+                style={styles.paletteToggleBtn}
+              >
+                <Text style={styles.paletteToggleText}>Use Solid Color</Text>
+              </Pressable>
+            ) : (
+              <Text style={styles.paletteActiveBadge}>Solid Color Active</Text>
+            )}
+          </View>
           <View style={styles.swatchRow}>
             {COVER_PRESETS.map((preset) => {
               const selected =
@@ -442,9 +547,21 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     marginBottom: 24,
   },
-  previewBook: {
+  previewShadow: {
     width: 176,
-    height: 230,
+    aspectRatio: JOURNAL_COVER_ASPECT_RATIO,
+    borderTopLeftRadius: 8,
+    borderBottomLeftRadius: 8,
+    borderTopRightRadius: 20,
+    borderBottomRightRadius: 20,
+    shadowColor: DIARY_THEME.shadowColor,
+    shadowOpacity: 0.18,
+    shadowRadius: 14,
+    shadowOffset: { width: 0, height: 8 },
+    elevation: 6,
+  },
+  previewBook: {
+    flex: 1,
     borderTopLeftRadius: 8,
     borderBottomLeftRadius: 8,
     borderTopRightRadius: 20,
@@ -454,11 +571,8 @@ const styles = StyleSheet.create({
     paddingVertical: 18,
     justifyContent: 'space-between',
     overflow: 'hidden',
-    shadowColor: DIARY_THEME.shadowColor,
-    shadowOpacity: 0.18,
-    shadowRadius: 14,
-    shadowOffset: { width: 0, height: 8 },
-    elevation: 6,
+    borderWidth: 1,
+    borderColor: 'rgba(58, 40, 26, 0.1)',
   },
   previewSpine: {
     position: 'absolute',
@@ -466,6 +580,22 @@ const styles = StyleSheet.create({
     top: 0,
     bottom: 0,
     width: 14,
+    zIndex: 4,
+  },
+  previewSpiralColumn: {
+    position: 'absolute',
+    left: 4,
+    top: 18,
+    bottom: 18,
+    justifyContent: 'space-between',
+    zIndex: 4,
+  },
+  previewSpiralRing: {
+    width: 13,
+    height: 7,
+    borderRadius: 3.5,
+    borderWidth: 1.5,
+    backgroundColor: '#FFFDF8',
   },
   previewRibbon: {
     position: 'absolute',
@@ -475,25 +605,77 @@ const styles = StyleSheet.create({
     height: 30,
     borderBottomLeftRadius: 4,
     borderBottomRightRadius: 4,
+    zIndex: 5,
+  },
+  previewTopRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    zIndex: 10,
+  },
+  previewTagPill: {
+    backgroundColor: 'rgba(255, 253, 248, 0.88)',
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 999,
+    borderWidth: 1,
+    borderColor: 'rgba(58, 40, 26, 0.08)',
   },
   previewStyleTag: {
     fontSize: 10,
     fontWeight: '700',
     letterSpacing: 1,
-    opacity: 0.72,
+    opacity: 0.85,
+  },
+  previewTitlePlate: {
+    backgroundColor: 'rgba(255, 253, 248, 0.92)',
+    borderRadius: 12,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    borderWidth: 1,
+    borderColor: 'rgba(58, 40, 26, 0.1)',
+    shadowColor: '#3A281A',
+    shadowOpacity: 0.1,
+    shadowRadius: 6,
+    shadowOffset: { width: 0, height: 2 },
+    elevation: 2,
+    zIndex: 10,
   },
   previewTitle: {
-    fontSize: 21,
+    fontSize: 20,
     fontWeight: '700',
-    lineHeight: 26,
+    lineHeight: 24,
   },
   previewSubtitle: {
     fontSize: 12,
     marginTop: 4,
-    opacity: 0.8,
+    opacity: 0.85,
   },
   section: {
     marginBottom: 22,
+  },
+  sectionHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: 8,
+  },
+  paletteToggleBtn: {
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: 999,
+    backgroundColor: DIARY_THEME.bgCard,
+    borderWidth: 1,
+    borderColor: DIARY_THEME.borderWarm,
+  },
+  paletteToggleText: {
+    fontSize: 11,
+    fontWeight: '600',
+    color: DIARY_THEME.inkSecondary,
+  },
+  paletteActiveBadge: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: DIARY_THEME.accentTerracotta,
   },
   sectionLabel: {
     fontSize: 13,

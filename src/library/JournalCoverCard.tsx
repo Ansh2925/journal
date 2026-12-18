@@ -1,7 +1,8 @@
 import { Ionicons } from '@expo/vector-icons';
 import React from 'react';
-import { Image, Pressable, StyleSheet, Text, View } from 'react-native';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { Journal } from '@/document/types';
+import { JournalCoverArtwork } from '@/library/JournalCoverArtwork';
 import { DIARY_THEME, getTextColorForBackground } from '@/theme/diaryTheme';
 
 interface JournalCardProps {
@@ -30,14 +31,13 @@ export function JournalCard({
       style={({ pressed }) => [styles.cardWrap, pressed && styles.cardPressed]}
     >
       <View style={styles.coverShadow}>
-        <View style={[styles.cover, { backgroundColor: journal.coverColor }]}>
-          {journal.coverImageUri ? (
-            <Image
-              source={{ uri: journal.coverImageUri }}
-              style={StyleSheet.absoluteFill}
-              resizeMode="cover"
-            />
-          ) : null}
+        <JournalCoverArtwork
+          coverId={journal.coverId}
+          coverType={journal.coverType}
+          coverImageUri={journal.coverImageUri}
+          coverColor={journal.coverColor}
+          style={styles.cover}
+        >
 
           {/* Tactile spine / binding styling based on cover style */}
           {journal.coverStyle === 'linen' ? (
@@ -152,7 +152,7 @@ export function JournalCard({
               { borderColor: titleColor, opacity: 0.14 },
             ]}
           />
-        </View>
+        </JournalCoverArtwork>
       </View>
 
       {/* Journal title & type rendered cleanly below cover */}

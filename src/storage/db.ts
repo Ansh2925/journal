@@ -16,6 +16,8 @@ async function initializeSchema(db: SQLite.SQLiteDatabase): Promise<void> {
       cover_style TEXT NOT NULL,
       cover_color TEXT NOT NULL,
       accent_color TEXT NOT NULL,
+      cover_id TEXT,
+      cover_type TEXT NOT NULL DEFAULT 'palette',
       default_background_json TEXT NOT NULL,
       page_ids_json TEXT NOT NULL,
       metadata_json TEXT,
@@ -109,6 +111,14 @@ async function initializeSchema(db: SQLite.SQLiteDatabase): Promise<void> {
   const hasMetadata = journalColumns.some((col) => col.name === 'metadata_json');
   if (!hasMetadata) {
     await db.execAsync('ALTER TABLE journals ADD COLUMN metadata_json TEXT;');
+  }
+  if (!journalColumns.some((col) => col.name === 'cover_id')) {
+    await db.execAsync('ALTER TABLE journals ADD COLUMN cover_id TEXT;');
+  }
+  if (!journalColumns.some((col) => col.name === 'cover_type')) {
+    await db.execAsync(
+      "ALTER TABLE journals ADD COLUMN cover_type TEXT NOT NULL DEFAULT 'palette';"
+    );
   }
 
   const profileCols = await db.getAllAsync<{ name: string }>(

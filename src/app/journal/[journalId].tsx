@@ -18,6 +18,7 @@ import { preloadJournalAssets } from '@/canvas/useSkiaImageMap';
 import { LOGICAL_PAGE_DIMENSIONS } from '@/document/constants';
 import { PAGE_TEMPLATES } from '@/document/templates';
 import { LocalAsset } from '@/document/types';
+import { JournalCoverArtwork } from '@/library/JournalCoverArtwork';
 import { useLibraryStore } from '@/store/useLibraryStore';
 import { DIARY_THEME } from '@/theme/diaryTheme';
 
@@ -123,16 +124,42 @@ export default function JournalPageViewerScreen() {
           <Ionicons name="chevron-back" size={22} color={DIARY_THEME.inkPrimary} />
         </Pressable>
 
-        <View style={styles.titleBlock}>
-          <Text numberOfLines={1} style={styles.journalTitle}>
-            {journal?.title ?? 'Journal'}
-          </Text>
-          <Text style={styles.pageCounter}>
-            {pages.length === 0
-              ? 'No pages yet'
-              : `Page ${Math.min(activeIndex + 1, pages.length)} of ${pages.length}`}
-          </Text>
-        </View>
+        <Pressable
+          onPress={() =>
+            router.push({
+              pathname: '/journal/create',
+              params: { journalId },
+            })
+          }
+          style={styles.titleBlock}
+        >
+          {journal ? (
+            <JournalCoverArtwork
+              coverId={journal.coverId}
+              coverType={journal.coverType}
+              coverImageUri={journal.coverImageUri}
+              coverColor={journal.coverColor}
+              style={styles.headerMiniCover}
+            >
+              <View
+                style={[
+                  styles.headerMiniSpine,
+                  { backgroundColor: journal.accentColor },
+                ]}
+              />
+            </JournalCoverArtwork>
+          ) : null}
+          <View style={styles.titleTextWrap}>
+            <Text numberOfLines={1} style={styles.journalTitle}>
+              {journal?.title ?? 'Journal'}
+            </Text>
+            <Text style={styles.pageCounter}>
+              {pages.length === 0
+                ? 'No pages yet'
+                : `Page ${Math.min(activeIndex + 1, pages.length)} of ${pages.length}`}
+            </Text>
+          </View>
+        </Pressable>
 
         <View style={styles.rightActions}>
           <Pressable
@@ -337,8 +364,34 @@ const styles = StyleSheet.create({
   },
   titleBlock: {
     flex: 1,
+    flexDirection: 'row',
     alignItems: 'center',
-    paddingHorizontal: 12,
+    justifyContent: 'center',
+    gap: 10,
+    paddingHorizontal: 10,
+  },
+  headerMiniCover: {
+    width: 28,
+    height: 39,
+    borderTopLeftRadius: 3,
+    borderBottomLeftRadius: 3,
+    borderTopRightRadius: 6,
+    borderBottomRightRadius: 6,
+    overflow: 'hidden',
+    borderWidth: 1,
+    borderColor: 'rgba(58, 40, 26, 0.14)',
+  },
+  headerMiniSpine: {
+    position: 'absolute',
+    left: 0,
+    top: 0,
+    bottom: 0,
+    width: 4,
+    opacity: 0.9,
+  },
+  titleTextWrap: {
+    alignItems: 'center',
+    flexShrink: 1,
   },
   journalTitle: {
     fontSize: 17,

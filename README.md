@@ -9,7 +9,7 @@ Designed to feel like a physical keepsake diary—featuring a 3D animated hardco
 ## Key Features
 
 - **3D Hardcover Authentication**: Animated physical diary entry (`BlankIntro` → `Journal3D` slide-in → cover opening → inner-page `LoginForm` / `SignupForm`), supporting Email/Password and Google OAuth 2.0 PKCE (`everpage://auth/callback`) with local SQLite credential fallback.
-- **Journal Library & Collaboration Sharing**: Warm off-white shelf dashboard (`src/app/index.tsx`) with dynamic ownership/collaborator filter pills (`All` + friend names), folded-corner `NewJournalCard`, role-aware `JournalActionSheet` (Open, Rename, Customize Cover, Share, Collaborators, Duplicate, Leave, Delete), and owner/editor/viewer permissions.
+- **Journal Library & Cover Customization**: Warm off-white shelf dashboard (`src/app/index.tsx`) with dynamic ownership/collaborator filter pills (`All` + friend names), folded-corner `NewJournalCard`, role-aware `JournalActionSheet`, owner/editor/viewer permissions, and `48` bundled cover artworks (`assets/covers/`, `5:7` gallery) alongside solid `COVER_PRESETS` and custom covers (`coverType`: `preset` / `palette` / `custom`) synced across SQLite and Supabase.
 - **Freeform Skia Canvas (`1080 × 1520` Logical Space)**: Resolution-independent page coordinate model scaled responsively to any viewport with soft paper grain, lined/grid/dotted patterns, polaroid/taped/rounded photo frames, sticky notes, decorative accents, stickers, text boxes, and freehand ink strokes.
 - **Touch & Handle Manipulation**: UI-thread drag, two-finger pinch-to-resize and rotate, floating transformation boundary handles (Top-Left Delete, Top-Right Lock/Unlock, Bottom-Right Resize & Rotate), layer cycling, drag-to-reorder `LayerPanel`, and multi-step Undo/Redo history.
 - **Dynamic Text Boxes & Keyboard-Aware Toolbar**: Auto-wrapping and height-responsive `fitTextToBox` text layout with font families (`handwriting`, `script`, `serif`, `clean`), alignment, bold/italic/underline/strikethrough, highlight color, line/paragraph spacing, and a formatting bar that docks cleanly above the mobile keyboard when open.
@@ -159,8 +159,8 @@ flowchart TD
 - `_layout.tsx`: Root wrapper initializing SQLite (`getDatabase`), `AuthProvider`, font loading, `GestureHandlerRootView`, `SafeAreaProvider`, and session-guarded route redirects.
 - `index.tsx`: Home **Journal Library** screen with owner/shared category filtering, search, `NewJournalCard`, responsive cover grid, and quick action sheets.
 - `auth/` (`_layout.tsx`, `index.tsx`, `callback.tsx`): 3D animated diary authentication entry and OAuth deep-link callback route (`everpage://auth/callback`).
-- `journal/create.tsx`: Journal creation and cover/theme/sharing settings modal.
-- `journal/[journalId].tsx`: Horizontal `FlatList` page carousel using `SkiaPagePreview`, page creation from templates, deletion, and background `preloadJournalAssets`.
+- `journal/create.tsx`: Journal creation and cover/theme/sharing settings modal featuring live `5:7` preview, `CoverGallery` (`48` bundled covers), solid `COVER_PRESETS` toggle, and cover material styles.
+- `journal/[journalId].tsx`: Horizontal `FlatList` page carousel using `SkiaPagePreview`, tappable header mini-cover (`JournalCoverArtwork`) linking to cover settings, page creation from templates, deletion, and background `preloadJournalAssets`.
 - `editor/[pageId].tsx`: Full-screen visual page editor combining `InteractiveCanvas`, `ContextualObjectBar`, `TextFormattingToolbar`, `DrawingToolbar`, `LayerPanel`, `StickerBrowser`, and PNG export/share controls.
 - `assets.tsx`: Tabbed browser for bundled stickers and local imported journal photos.
 - `settings.tsx` & `src/settings/`: Profile card & modal editor, journal overview links, preferences, and confirmation-guarded sign out.
@@ -172,13 +172,18 @@ flowchart TD
 - `auth/components/`: Modular 3D book UI (`BlankIntro`, `Journal3D`, `JournalCover`, `JournalSpine`, `JournalPages`, `JournalShadow`, `AuthenticationExperience`, `AuthenticationPage`, `LoginForm`, `SignupForm`, `ForgotPassword`, `GoogleAuthButton`).
 
 ### `src/document/` — Rendering-Agnostic Document Model
-- `types.ts`: Canonical interfaces (`Journal`, `JournalPage`, `PageObject` union of `text | photo | sticker | sticky_note | drawing | decorative`, `LocalAsset`, permissions, user preferences).
-- `constants.ts`: `LOGICAL_PAGE_DIMENSIONS` (`1080 × 1520`), paper backgrounds, ink palettes, sticky note palettes, font options.
+- `types.ts`: Canonical interfaces (`Journal` with `coverId` & `coverType`, `JournalPage`, `PageObject` union of `text | photo | sticker | sticky_note | drawing | decorative`, `LocalAsset`, permissions, user preferences).
+- `constants.ts` & `covers.ts`: `LOGICAL_PAGE_DIMENSIONS` (`1080 × 1520`), paper backgrounds, ink/sticky note palettes, `COVER_PRESETS`, `JOURNAL_COVER_ASPECT_RATIO` (`5 / 7`), `JOURNAL_COVERS` (`48` bundled cover artworks), and `resolveCoverAsset` / `resolveJournalCoverSource`.
 - `factories.ts`: `generateUuid`, `generateId`, and object/page/journal constructors (preserving `PhotoObjectContent.storagePath`).
 - `templates.ts`: Pre-built diary/scrapbook page layouts with UUID element IDs.
 - `textLayout.ts`: Word-wrapping and auto-fit text measurement (`fitTextToBox`) keeping text readable inside resized bounds.
 - `layers.ts`: Predictable z-order normalization (`normalizeLayerOrder`), hit-testing (`findOverlappingObjects`), bring forward/back/front/back, and top-to-bottom drag reordering helpers.
 - `stickers.ts` & `decoratives.ts`: Metadata, categories, search helpers, and decorative vector definitions.
+
+### `src/library/` — Shelf Cards, Cover Gallery & Action Sheets
+- `JournalCoverArtwork.tsx`: Shared `expo-image` cover surface (`cachePolicy="memory-disk"`, `decodeFormat="rgb"`) resolving bundled presets (`coverId`), custom URIs, or solid palette colors.
+- `CoverGallery.tsx`: Responsive multi-column (`2`/`3`/`4`) horizontal cover picker displaying `48` bundled `5:7` covers with book-spine crease styling and selection badges.
+- `JournalCoverCard.tsx`, `NewJournalCard.tsx`, `HomeSubViews.tsx`, & `JournalActionSheet.tsx`: Library shelf cards, mini-covers, filter/shared lists, and role-aware management sheets.
 
 ### `src/canvas/` — Skia Rendering Engine
 - `SkiaPageCanvas.tsx`: Core Skia `<Canvas>` renderer drawing paper fills/patterns, ordered `SkiaObjectNode` children, local live drawing strokes (`liveStrokeSvgPath`), and remote collaborator live strokes.
@@ -215,10 +220,10 @@ flowchart TD
 
 ## Database Schema (Local SQLite & Supabase)
 
-- **SQLite (`src/storage/db.ts`)**: `journals`, `pages` (includes `document_json`, `draft_json`, `draft_updated_at`), `local_assets` (file paths & dimensions only—never image BLOBs), `user_profile`, `user_preferences`, `auth_users`, `auth_sessions`, `supabase_kv`.
+- **SQLite (`src/storage/db.ts`)**: `journals` (including `cover_id`, `cover_type`), `pages` (includes `document_json`, `draft_json`, `draft_updated_at`), `local_assets` (file paths & dimensions only—never image BLOBs), `user_profile`, `user_preferences`, `auth_users`, `auth_sessions`, `supabase_kv`.
 - **Supabase PostgreSQL (`supabase/migrations/`)**:
   - `profiles` — User profiles linked to `auth.users`
-  - `journals`, `journal_members`, `journal_settings` — Multi-user ownership, roles (`owner`/`editor`/`viewer`), and granular edit/delete permissions enforced by RLS
+  - `journals`, `journal_members`, `journal_settings` — Multi-user ownership, cover metadata (`cover_id`, `cover_type` in `'palette' | 'preset' | 'custom'` via `202612180001_add_journal_cover_fields.sql`), roles (`owner`/`editor`/`viewer`), and granular edit/delete permissions enforced by RLS
   - `pages`, `elements`, `element_history` — Persisted page documents, individual canvas rows (`text`, `image`, `sticker`, `sticky_note`, `drawing`, `decorative`), and edit snapshots
   - **Storage Bucket**: Private `journal-images` bucket (`<journalId>/<assetId>.<ext>`) protected by journal membership RLS policies
 

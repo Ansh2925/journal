@@ -5,6 +5,7 @@ import {
 } from '@/document/factories';
 import {
   CoverStyle,
+  CoverType,
   Journal,
   JournalCollaborator,
   JournalPage,
@@ -32,6 +33,8 @@ interface JournalMetadataJson {
   coverStyle?: CoverStyle;
   coverColor?: string;
   accentColor?: string;
+  coverId?: string;
+  coverType?: CoverType;
   defaultBackground?: PaperBackground;
 }
 
@@ -39,12 +42,18 @@ export function journalToDbInsert(
   journal: Journal,
   ownerId: string
 ): Database['public']['Tables']['journals']['Insert'] {
+  const resolvedCoverType: CoverType =
+    journal.coverType ??
+    (journal.coverId ? 'preset' : journal.coverImageUri ? 'custom' : 'palette');
+
   const metadata: JournalMetadataJson = {
     subtitle: journal.subtitle,
     journalType: journal.journalType ?? 'Personal Diary',
     coverStyle: journal.coverStyle,
     coverColor: journal.coverColor,
     accentColor: journal.accentColor,
+    coverId: journal.coverId,
+    coverType: resolvedCoverType,
     defaultBackground: journal.defaultBackground,
   };
 
@@ -54,6 +63,8 @@ export function journalToDbInsert(
     title: journal.title,
     description: journal.subtitle ?? null,
     cover_url: journal.coverImageUri ?? null,
+    cover_id: journal.coverId ?? null,
+    cover_type: resolvedCoverType,
     visibility:
       (journal.collaborators?.length ?? 0) > 0 || journal.isSharedWithMe
         ? 'shared'
@@ -93,6 +104,12 @@ export function dbRowToJournal(params: {
     (currentMember?.role === 'editor' &&
       (settings?.allow_collaboration ?? true));
 
+  const resolvedCoverId = row.cover_id ?? meta.coverId ?? undefined;
+  const resolvedCoverType: CoverType =
+    (row.cover_type as CoverType | undefined) ??
+    meta.coverType ??
+    (resolvedCoverId ? 'preset' : row.cover_url ? 'custom' : 'palette');
+
   return {
     id: row.id,
     title: row.title,
@@ -101,6 +118,8 @@ export function dbRowToJournal(params: {
     coverStyle: meta.coverStyle ?? 'pastel',
     coverColor: meta.coverColor ?? '#EED5C8',
     accentColor: meta.accentColor ?? '#C26D53',
+    coverId: resolvedCoverId,
+    coverType: resolvedCoverType,
     coverImageUri: row.cover_url ?? undefined,
     defaultBackground: meta.defaultBackground ?? PAPER_BACKGROUNDS[0],
     pageIds,
