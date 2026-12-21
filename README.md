@@ -12,7 +12,7 @@ Designed to feel like a physical keepsake diary—featuring a 3D animated hardco
 - **Journal Library & Cover Customization**: Warm off-white shelf dashboard (`src/app/index.tsx`) with dynamic ownership/collaborator filter pills (`All` + friend names), folded-corner `NewJournalCard`, role-aware `JournalActionSheet`, owner/editor/viewer permissions, and `48` bundled cover artworks (`assets/covers/`, `5:7` gallery) alongside solid `COVER_PRESETS` and custom covers (`coverType`: `preset` / `palette` / `custom`) synced across SQLite and Supabase.
 - **Freeform Skia Canvas (`1080 × 1520` Logical Space)**: Resolution-independent page coordinate model scaled responsively to any viewport with soft paper grain, lined/grid/dotted patterns, polaroid/taped/rounded photo frames, sticky notes, decorative accents, stickers, text boxes, and freehand ink strokes.
 - **Touch & Handle Manipulation**: UI-thread drag, two-finger pinch-to-resize and rotate, floating transformation boundary handles (Top-Left Delete, Top-Right Lock/Unlock, Bottom-Right Resize & Rotate), layer cycling, drag-to-reorder `LayerPanel`, and multi-step Undo/Redo history.
-- **Dynamic Text Boxes & Keyboard-Aware Toolbar**: Auto-wrapping and height-responsive `fitTextToBox` text layout with font families (`handwriting`, `script`, `serif`, `clean`), alignment, bold/italic/underline/strikethrough, highlight color, line/paragraph spacing, and a formatting bar that docks cleanly above the mobile keyboard when open.
+- **Dynamic Text Boxes & Keyboard-Aware Toolbar**: Explicit three-state text interaction (`unselected` → `selected` → `editing`) with upper-left exit-editing button, top-center move handle while editing, auto-wrapping `fitTextToBox` layout, font families (`handwriting`, `script`, `serif`, `clean`), alignment, bold/italic/underline/strikethrough, highlight color, line/paragraph spacing, and a flex-docked formatting bar powered by `useKeyboardInset` that tracks actual keyboard overlap cleanly on Android edge-to-edge, gesture navigation, and iOS.
 - **Freehand Drawing & Eraser Engine**: Six instruments (`ballpoint`, `pencil`, `fountain`, `brush`, `highlighter`, `marker`) with pressure-sensitive stroke smoothing, 5 stroke thicknesses, preset + custom color picker, point/stroke eraser modes, zoom-out inspection, and live collaborative stroke broadcasting.
 - **Optimized Sticker Library**: `114` transparent RGBA sticker assets (`512 × 512`, `2.09 MB` total) paired with `128 × 128` thumbnails (`0.38 MB` total) rendered via `expo-image` (`cachePolicy="memory-disk"`, `decodeFormat="argb"`, `recyclingKey`).
 - **Cache-First Performance & Cloud Sync**:
@@ -193,9 +193,9 @@ flowchart TD
 - `useSkiaImageMap.ts`: Parallel, incremental, downsampled Skia image loader + LRU texture cache + `preloadJournalAssets`.
 
 ### `src/editor/` & `src/drawing/` — Interactive Canvas, Tools & Ink
-- `InteractiveCanvas.tsx`: Scales `1080 × 1520` logical space to stage bounds, routes one-finger pan / two-finger pinch-rotate / tap hit-testing / canvas zoom, and prevents pointer gestures from scrolling parent views.
-- `SelectionOverlay.tsx`: Reanimated-synchronized bounding box with Top-Left Delete, Top-Right Lock/Unlock, Bottom-Right Resize+Rotate handle, and 8-point text box resize handles.
-- `InlineTextEditor.tsx` & `TextFormattingToolbar.tsx`: Mobile text input overlay paired with a keyboard-tracking horizontal formatting bar.
+- `InteractiveCanvas.tsx`: Scales `1080 × 1520` logical space to stage bounds, enforces two-stage text box tap interaction (`unselected` → `selected` → `editing`), routes one-finger pan / two-finger pinch-rotate / canvas zoom, and prevents pointer gestures from conflicting with active text input.
+- `SelectionOverlay.tsx`: Reanimated-synchronized bounding box with Delete/Lock/Resize+Rotate handles when selected, and an upper-left exit-editing close button plus top-center move handle pill while editing text.
+- `InlineTextEditor.tsx` & `TextFormattingToolbar.tsx`: Reanimated-tracked inline `TextInput` overlay paired with a focus-preserving, horizontally scrollable formatting bar positioned directly above the keyboard via `useKeyboardInset`.
 - `ContextualObjectBar.tsx` & `LayerPanel.tsx`: Selected-element quick actions (layer order, lock, duplicate, frame style, overlap cycle, rename) and drag-reorderable layer drawer.
 - `StickerBrowser.tsx` & `src/stickers/stickerModules.ts`: Category-filtered collections collage & sticker picker backed by `128px` thumbnails and `expo-image`.
 - `drawing/tools.ts`, `strokeSmoothing.ts`, `eraserEngine.ts`, `drawingPersistence.ts`, `collaboration.ts` & `editor/drawing/`: Brush configs, Catmull-Rom/pressure path smoothing, stroke/point erasure, batched stroke commits, and live stroke broadcast.
@@ -214,7 +214,7 @@ flowchart TD
 - `lib/supabase.ts` & `types/database.ts`: Typed Supabase client with persistent local session adapter (`supabase_kv`).
 - `services/authService.ts`, `journalService.ts`, `pageService.ts`, `mappers.ts`, `retry.ts`: Remote auth, sharing/invites, journal/page/element CRUD, timestamp resolution, and exponential retry helpers.
 - `services/storageService.ts` & `services/assetHydrationService.ts`: Signed URL generation, bucket uploads (`journal-images`), and singleflight cache-aside photo hydration.
-- `services/realtimeService.ts`, `hooks/useJournalEditorSync.ts`, `hooks/useJournals.ts`: Library-level and page-level Postgres Changes + Broadcast subscriptions with echo filtering.
+- `services/realtimeService.ts`, `hooks/useJournalEditorSync.ts`, `hooks/useJournals.ts`, `hooks/useKeyboardInset.ts`: Library-level and page-level Postgres Changes + Broadcast subscriptions with echo filtering, plus window-overlap keyboard inset tracking for Android edge-to-edge and iOS.
 
 ---
 

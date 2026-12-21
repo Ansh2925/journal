@@ -1,6 +1,8 @@
 import { Ionicons } from '@expo/vector-icons';
 import React, { useState } from 'react';
 import {
+  GestureResponderEvent,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -25,6 +27,7 @@ interface TextFormattingToolbarProps {
   onUpdateContent: (patch: Partial<TextObjectContent>) => void;
   onStartEditing: () => void;
   onDoneEditing: () => void;
+  onPreserveFocus?: () => void;
 }
 
 const ALIGN_CYCLE: ('left' | 'center' | 'right')[] = ['left', 'center', 'right'];
@@ -41,17 +44,34 @@ export function TextFormattingToolbar({
   onUpdateContent,
   onStartEditing,
   onDoneEditing,
+  onPreserveFocus,
 }: TextFormattingToolbarProps) {
   const [subPicker, setSubPicker] = useState<SubPickerKind>('none');
 
+  function preventFocusLoss(e?: GestureResponderEvent) {
+    if (Platform.OS === 'web' && e && typeof e.preventDefault === 'function') {
+      e.preventDefault();
+    }
+  }
+
+  function applyFormat(patch: Partial<TextObjectContent>) {
+    onUpdateContent(patch);
+    if (isEditingText) {
+      onPreserveFocus?.();
+    }
+  }
+
   function toggleSubPicker(kind: SubPickerKind) {
     setSubPicker((prev) => (prev === kind ? 'none' : kind));
+    if (isEditingText) {
+      onPreserveFocus?.();
+    }
   }
 
   function handleCycleAlign() {
     const idx = ALIGN_CYCLE.indexOf(content.align);
     const next = ALIGN_CYCLE[(idx + 1) % ALIGN_CYCLE.length];
-    onUpdateContent({ align: next });
+    applyFormat({ align: next });
   }
 
   const alignIcon =
@@ -78,7 +98,11 @@ export function TextFormattingToolbar({
                   return (
                     <Pressable
                       key={font.id}
-                      onPress={() => onUpdateContent({ fontId: font.id })}
+                      onPressIn={preventFocusLoss}
+                      onPress={() => applyFormat({ fontId: font.id })}
+                      accessibilityRole="button"
+                      accessibilityState={{ selected: active }}
+                      accessibilityLabel={`Font ${font.label}`}
                       style={[styles.subChip, active && styles.subChipActive]}
                     >
                       <Text
@@ -100,7 +124,11 @@ export function TextFormattingToolbar({
                   return (
                     <Pressable
                       key={sz}
-                      onPress={() => onUpdateContent({ fontSize: sz })}
+                      onPressIn={preventFocusLoss}
+                      onPress={() => applyFormat({ fontSize: sz })}
+                      accessibilityRole="button"
+                      accessibilityState={{ selected: active }}
+                      accessibilityLabel={`Font size ${sz}`}
                       style={[styles.sizeChip, active && styles.subChipActive]}
                     >
                       <Text
@@ -122,7 +150,11 @@ export function TextFormattingToolbar({
                   return (
                     <Pressable
                       key={hex}
-                      onPress={() => onUpdateContent({ color: hex })}
+                      onPressIn={preventFocusLoss}
+                      onPress={() => applyFormat({ color: hex })}
+                      accessibilityRole="button"
+                      accessibilityState={{ selected: active }}
+                      accessibilityLabel={`Text color ${hex}`}
                       style={[
                         styles.swatchCircle,
                         { backgroundColor: hex },
@@ -139,7 +171,13 @@ export function TextFormattingToolbar({
                   return (
                     <Pressable
                       key={hex ?? `none-${idx}`}
-                      onPress={() => onUpdateContent({ highlightColor: hex })}
+                      onPressIn={preventFocusLoss}
+                      onPress={() => applyFormat({ highlightColor: hex })}
+                      accessibilityRole="button"
+                      accessibilityState={{ selected: active }}
+                      accessibilityLabel={
+                        hex ? `Highlight color ${hex}` : 'Remove highlight'
+                      }
                       style={[
                         styles.swatchCircle,
                         {
@@ -168,9 +206,13 @@ export function TextFormattingToolbar({
                   return (
                     <Pressable
                       key={step.label}
+                      onPressIn={preventFocusLoss}
                       onPress={() =>
-                        onUpdateContent({ lineHeightMultiplier: step.value })
+                        applyFormat({ lineHeightMultiplier: step.value })
                       }
+                      accessibilityRole="button"
+                      accessibilityState={{ selected: active }}
+                      accessibilityLabel={`Line spacing ${step.label}`}
                       style={[styles.subChip, active && styles.subChipActive]}
                     >
                       <Text
@@ -199,7 +241,11 @@ export function TextFormattingToolbar({
         >
           {/* Font family */}
           <Pressable
+            onPressIn={preventFocusLoss}
             onPress={() => toggleSubPicker('font')}
+            accessibilityRole="button"
+            accessibilityState={{ selected: subPicker === 'font' }}
+            accessibilityLabel="Font family"
             style={[
               styles.toolBtn,
               subPicker === 'font' && styles.toolBtnActive,
@@ -210,7 +256,11 @@ export function TextFormattingToolbar({
 
           {/* Font size */}
           <Pressable
+            onPressIn={preventFocusLoss}
             onPress={() => toggleSubPicker('size')}
+            accessibilityRole="button"
+            accessibilityState={{ selected: subPicker === 'size' }}
+            accessibilityLabel="Font size"
             style={[
               styles.toolBtn,
               subPicker === 'size' && styles.toolBtnActive,
@@ -223,7 +273,11 @@ export function TextFormattingToolbar({
 
           {/* Text color dot */}
           <Pressable
+            onPressIn={preventFocusLoss}
             onPress={() => toggleSubPicker('color')}
+            accessibilityRole="button"
+            accessibilityState={{ selected: subPicker === 'color' }}
+            accessibilityLabel="Text color"
             style={[
               styles.toolBtn,
               subPicker === 'color' && styles.toolBtnActive,
@@ -239,7 +293,11 @@ export function TextFormattingToolbar({
 
           {/* Bold */}
           <Pressable
-            onPress={() => onUpdateContent({ bold: !content.bold })}
+            onPressIn={preventFocusLoss}
+            onPress={() => applyFormat({ bold: !content.bold })}
+            accessibilityRole="button"
+            accessibilityState={{ selected: Boolean(content.bold) }}
+            accessibilityLabel="Bold"
             style={[styles.toolBtn, content.bold && styles.toolBtnActive]}
           >
             <Text
@@ -255,7 +313,11 @@ export function TextFormattingToolbar({
 
           {/* Italic */}
           <Pressable
-            onPress={() => onUpdateContent({ italic: !content.italic })}
+            onPressIn={preventFocusLoss}
+            onPress={() => applyFormat({ italic: !content.italic })}
+            accessibilityRole="button"
+            accessibilityState={{ selected: Boolean(content.italic) }}
+            accessibilityLabel="Italic"
             style={[styles.toolBtn, content.italic && styles.toolBtnActive]}
           >
             <Text
@@ -271,7 +333,11 @@ export function TextFormattingToolbar({
 
           {/* Underline */}
           <Pressable
-            onPress={() => onUpdateContent({ underline: !content.underline })}
+            onPressIn={preventFocusLoss}
+            onPress={() => applyFormat({ underline: !content.underline })}
+            accessibilityRole="button"
+            accessibilityState={{ selected: Boolean(content.underline) }}
+            accessibilityLabel="Underline"
             style={[styles.toolBtn, content.underline && styles.toolBtnActive]}
           >
             <Text
@@ -287,9 +353,13 @@ export function TextFormattingToolbar({
 
           {/* Strikethrough / text decoration */}
           <Pressable
+            onPressIn={preventFocusLoss}
             onPress={() =>
-              onUpdateContent({ strikethrough: !content.strikethrough })
+              applyFormat({ strikethrough: !content.strikethrough })
             }
+            accessibilityRole="button"
+            accessibilityState={{ selected: Boolean(content.strikethrough) }}
+            accessibilityLabel="Strikethrough"
             style={[
               styles.toolBtn,
               content.strikethrough && styles.toolBtnActive,
@@ -308,7 +378,14 @@ export function TextFormattingToolbar({
 
           {/* Highlight color */}
           <Pressable
+            onPressIn={preventFocusLoss}
             onPress={() => toggleSubPicker('highlight')}
+            accessibilityRole="button"
+            accessibilityState={{
+              selected:
+                Boolean(content.highlightColor) || subPicker === 'highlight',
+            }}
+            accessibilityLabel="Highlight color"
             style={[
               styles.toolBtn,
               (Boolean(content.highlightColor) || subPicker === 'highlight') &&
@@ -328,21 +405,31 @@ export function TextFormattingToolbar({
           </Pressable>
 
           {/* Alignment */}
-          <Pressable onPress={handleCycleAlign} style={styles.toolBtn}>
+          <Pressable
+            onPressIn={preventFocusLoss}
+            onPress={handleCycleAlign}
+            accessibilityRole="button"
+            accessibilityLabel={`Text alignment: ${content.align}`}
+            style={styles.toolBtn}
+          >
             <Ionicons
               name={alignIcon}
-              size={18}
+              size={19}
               color={DIARY_THEME.inkPrimary}
             />
           </Pressable>
 
           {/* Bullet list */}
           <Pressable
+            onPressIn={preventFocusLoss}
             onPress={() =>
-              onUpdateContent({
+              applyFormat({
                 listMode: content.listMode === 'bullet' ? 'none' : 'bullet',
               })
             }
+            accessibilityRole="button"
+            accessibilityState={{ selected: content.listMode === 'bullet' }}
+            accessibilityLabel="Bullet list"
             style={[
               styles.toolBtn,
               content.listMode === 'bullet' && styles.toolBtnActive,
@@ -350,7 +437,7 @@ export function TextFormattingToolbar({
           >
             <Ionicons
               name="list-outline"
-              size={18}
+              size={19}
               color={
                 content.listMode === 'bullet'
                   ? DIARY_THEME.accentTerracotta
@@ -361,7 +448,11 @@ export function TextFormattingToolbar({
 
           {/* Line spacing */}
           <Pressable
+            onPressIn={preventFocusLoss}
             onPress={() => toggleSubPicker('spacing')}
+            accessibilityRole="button"
+            accessibilityState={{ selected: subPicker === 'spacing' }}
+            accessibilityLabel="Line spacing"
             style={[
               styles.toolBtn,
               subPicker === 'spacing' && styles.toolBtnActive,
@@ -369,7 +460,7 @@ export function TextFormattingToolbar({
           >
             <Ionicons
               name="swap-vertical-outline"
-              size={17}
+              size={18}
               color={DIARY_THEME.inkPrimary}
             />
           </Pressable>
@@ -377,11 +468,14 @@ export function TextFormattingToolbar({
 
         {/* Edit / Done pill */}
         <Pressable
+          onPressIn={preventFocusLoss}
           onPress={isEditingText ? onDoneEditing : onStartEditing}
+          accessibilityRole="button"
+          accessibilityLabel={isEditingText ? 'Done editing text' : 'Edit text'}
           style={styles.actionPill}
         >
           <Text style={styles.actionPillText}>
-            {isEditingText ? 'Done' : 'Type'}
+            {isEditingText ? 'Done' : 'Edit'}
           </Text>
         </Pressable>
       </View>
@@ -392,6 +486,8 @@ export function TextFormattingToolbar({
 const styles = StyleSheet.create({
   wrapper: {
     width: '100%',
+    zIndex: 60,
+    elevation: 12,
   },
   subStrip: {
     marginHorizontal: 14,
@@ -405,7 +501,7 @@ const styles = StyleSheet.create({
     shadowOpacity: 0.1,
     shadowRadius: 8,
     shadowOffset: { width: 0, height: 2 },
-    elevation: 3,
+    elevation: 6,
   },
   subStripContent: {
     paddingHorizontal: 12,
@@ -413,13 +509,17 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   subChip: {
-    paddingHorizontal: 12,
+    minHeight: 34,
+    justifyContent: 'center',
+    paddingHorizontal: 13,
     paddingVertical: 6,
     borderRadius: 999,
     backgroundColor: DIARY_THEME.bgSoft,
   },
   sizeChip: {
-    minWidth: 38,
+    minWidth: 40,
+    minHeight: 34,
+    justifyContent: 'center',
     alignItems: 'center',
     paddingHorizontal: 10,
     paddingVertical: 6,
@@ -438,9 +538,9 @@ const styles = StyleSheet.create({
     color: '#FFFDF8',
   },
   swatchCircle: {
-    width: 28,
-    height: 28,
-    borderRadius: 14,
+    width: 32,
+    height: 32,
+    borderRadius: 16,
     borderWidth: 1.5,
     borderColor: DIARY_THEME.borderStrong,
     justifyContent: 'center',
@@ -463,10 +563,10 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: DIARY_THEME.borderWarm,
     shadowColor: DIARY_THEME.shadowColor,
-    shadowOpacity: 0.1,
+    shadowOpacity: 0.12,
     shadowRadius: 8,
     shadowOffset: { width: 0, height: 2 },
-    elevation: 3,
+    elevation: 8,
   },
   barKeyboardAttached: {
     marginHorizontal: 0,
@@ -475,6 +575,8 @@ const styles = StyleSheet.create({
     borderTopLeftRadius: 16,
     borderTopRightRadius: 16,
     borderBottomWidth: 0,
+    borderLeftWidth: 0,
+    borderRightWidth: 0,
   },
   barContent: {
     flexDirection: 'row',
@@ -483,9 +585,9 @@ const styles = StyleSheet.create({
     paddingRight: 8,
   },
   toolBtn: {
-    minWidth: 34,
-    height: 34,
-    paddingHorizontal: 7,
+    minWidth: 38,
+    height: 38,
+    paddingHorizontal: 8,
     borderRadius: 10,
     justifyContent: 'center',
     alignItems: 'center',
@@ -504,9 +606,9 @@ const styles = StyleSheet.create({
     color: DIARY_THEME.inkPrimary,
   },
   colorIndicator: {
-    width: 20,
-    height: 20,
-    borderRadius: 10,
+    width: 22,
+    height: 22,
+    borderRadius: 11,
     borderWidth: 1.5,
     borderColor: DIARY_THEME.borderStrong,
   },
@@ -529,10 +631,13 @@ const styles = StyleSheet.create({
   },
   actionPill: {
     backgroundColor: DIARY_THEME.accentTerracotta,
-    paddingHorizontal: 12,
-    paddingVertical: 7,
+    paddingHorizontal: 14,
+    paddingVertical: 9,
     borderRadius: 999,
     marginLeft: 4,
+    minHeight: 36,
+    justifyContent: 'center',
+    alignItems: 'center',
   },
   actionPillText: {
     fontSize: 12,

@@ -31,7 +31,8 @@ import {
   Position,
 } from '@/document/types';
 import { pointsToSmoothSvgPath } from '@/drawing/strokeSmoothing';
-import { InlineTextEditor } from './InlineTextEditor';
+import { TextInteractionState } from '@/store/useEditorStore';
+import { InlineTextEditor, InlineTextEditorHandle } from './InlineTextEditor';
 import { SelectionOverlay } from './SelectionOverlay';
 
 interface HitBox {
@@ -53,6 +54,8 @@ interface InteractiveCanvasProps {
   imagesByAssetId: Record<string, SkImage>;
   selectedObjectId: string | null;
   editingTextObjectId: string | null;
+  textInteractionState: TextInteractionState;
+  inlineEditorRef?: React.RefObject<InlineTextEditorHandle | null>;
   isDrawingMode: boolean;
   drawTool?: DrawingToolType;
   isEraserActive?: boolean;
@@ -90,6 +93,8 @@ export function InteractiveCanvas({
   imagesByAssetId,
   selectedObjectId,
   editingTextObjectId,
+  textInteractionState,
+  inlineEditorRef,
   isDrawingMode,
   drawTool = 'ballpoint',
   isEraserActive = false,
@@ -268,15 +273,19 @@ export function InteractiveCanvas({
       const logicalY = screenY / scale;
       const hit = hitTestPageObjects(page.objects, logicalX, logicalY, 20);
 
-      if (editingTextObjectId) {
-        if (!hit || hit.id !== editingTextObjectId) {
+      // Stage 3/4: While actively editing a text box
+      if (textInteractionState === 'editing' && editingTextObjectId) {
+        if (!hit) {
+          // Tapping empty canvas exits editing while preserving text box selection
           onFinishEditingText();
-          if (hit) {
-            onSelectObject(hit.id);
-          } else {
-            onSelectObject(null);
-          }
+          return;
         }
+        if (hit.id !== editingTextObjectId) {
+          // Tapping another element exits editing and selects that element
+          onFinishEditingText();
+          onSelectObject(hit.id);
+        }
+        // Tapping inside the active text box stays in editing mode (handled by TextInput)
         return;
       }
 
@@ -288,23 +297,34 @@ export function InteractiveCanvas({
 
       const now = Date.now();
       const wasAlreadySelected = selectedObjectId === hit.id;
-      const isEditableTextOrNote =
-        !hit.locked &&
-        (hit.objectType === 'text' ||
-          hit.objectType === 'sticky_note' ||
-          (hit.objectType === 'decorative' &&
-            hit.content.variant === 'ribbon_banner'));
       const isDoubleTap =
         lastTapId.get() === hit.id && now - lastTapTime.get() < 260;
 
-      if (isDoubleTap && isEditableTextOrNote) {
+      // Two-stage text box interaction:
+      // Stage 1: tap unselected text box -> select (do not open keyboard)
+      // Stage 2: tap already-selected unlocked text box -> enter editing mode
+      if (hit.objectType === 'text' && !hit.locked) {
+        if (wasAlreadySelected) {
+          lastTapId.set(null);
+          onStartEditingText(hit);
+          return;
+        }
+        lastTapId.set(hit.id);
+        lastTapTime.set(now);
+        onSelectObject(hit.id);
+        return;
+      }
+
+      const isStickyOrBanner =
+        !hit.locked &&
+        (hit.objectType === 'sticky_note' ||
+          (hit.objectType === 'decorative' &&
+            hit.content.variant === 'ribbon_banner'));
+
+      if (isDoubleTap && isStickyOrBanner) {
         lastTapId.set(null);
         onSelectObject(hit.id);
-        if (hit.objectType === 'text') {
-          onStartEditingText(hit);
-        } else {
-          onDoubleTapObject(hit);
-        }
+        onDoubleTapObject(hit);
         return;
       }
 
@@ -329,6 +349,7 @@ export function InteractiveCanvas({
       page.objects,
       scale,
       selectedObjectId,
+      textInteractionState,
     ]
   );
 
@@ -357,7 +378,7 @@ export function InteractiveCanvas({
     [onCommitTransform]
   );
 
-  const isEditing = Boolean(editingTextObjectId);
+  const isEditing = textInteractionState === 'editing' && Boolean(editingTextObjectId);
 
   const singleTap = Gesture.Tap()
     .enabled(gesturesEnabled && !isDrawingMode)
@@ -890,11 +911,31 @@ export function InteractiveCanvas({
         />
       ) : null}
 
+      {isEditing && editingTextObject ? (
+        <InlineTextEditor
+          ref={inlineEditorRef}
+          object={editingTextObject}
+          scale={scale}
+          liveX={liveX}
+          liveY={liveY}
+          liveW={liveW}
+          liveH={liveH}
+          liveRotation={liveRotation}
+          onChangeText={(nextText) =>
+            onChangeInlineText(editingTextObject.id, nextText)
+          }
+          onSubmitDone={onFinishEditingText}
+        />
+      ) : null}
+
       <SelectionOverlay
         visible={!isDrawingMode && Boolean(selectedObject)}
         locked={Boolean(selectedObject?.locked)}
         isEditingText={isEditing}
+        textInteractionState={textInteractionState}
         scale={scale}
+        pageWidth={page.dimensions.width}
+        pageHeight={page.dimensions.height}
         objectType={selectedObject?.objectType ?? null}
         liveX={liveX}
         liveY={liveY}
@@ -904,6 +945,7 @@ export function InteractiveCanvas({
         isInteracting={isInteracting}
         onLiveTextResize={handleLiveTextResize}
         onCommitTransform={commitActiveTransform}
+        onExitEditingText={onFinishEditingText}
         onDelete={() => {
           if (selectedObjectId) onDeleteObject(selectedObjectId);
         }}
@@ -911,17 +953,6 @@ export function InteractiveCanvas({
           if (selectedObjectId) onToggleLockObject(selectedObjectId);
         }}
       />
-
-      {editingTextObject ? (
-        <InlineTextEditor
-          object={editingTextObject}
-          scale={scale}
-          onChangeText={(nextText) =>
-            onChangeInlineText(editingTextObject.id, nextText)
-          }
-          onBlur={onFinishEditingText}
-        />
-      ) : null}
     </View>
   );
 }

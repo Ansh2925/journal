@@ -91,11 +91,11 @@ function JournalCoverSettingsForm({
   );
   const initialCoverType: CoverType = existingJournal
     ? existingJournal.coverType ??
-      (existingJournal.coverId
-        ? 'preset'
-        : existingJournal.coverImageUri
-          ? 'custom'
-          : 'palette')
+    (existingJournal.coverId
+      ? 'preset'
+      : existingJournal.coverImageUri
+        ? 'custom'
+        : 'palette')
     : 'preset';
   const [coverType, setCoverType] = useState<CoverType>(initialCoverType);
   const [selectedCoverId, setSelectedCoverId] = useState<string | null>(
@@ -389,32 +389,6 @@ function JournalCoverSettingsForm({
               })}
             </View>
           </ScrollView>
-        </View>
-
-        {/* Cover material style */}
-        <View style={styles.section}>
-          <Text style={styles.sectionLabel}>Cover Material</Text>
-          <View style={styles.pillRow}>
-            {COVER_STYLES.map((item) => {
-              const active = coverStyle === item.id;
-              return (
-                <Pressable
-                  key={item.id}
-                  onPress={() => setCoverStyle(item.id)}
-                  style={[styles.choicePill, active && styles.choicePillActive]}
-                >
-                  <Text
-                    style={[
-                      styles.choicePillText,
-                      active && styles.choicePillTextActive,
-                    ]}
-                  >
-                    {item.label}
-                  </Text>
-                </Pressable>
-              );
-            })}
-          </View>
         </View>
 
         {/* Default paper background */}

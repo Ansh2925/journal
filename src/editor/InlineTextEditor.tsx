@@ -1,5 +1,13 @@
-import React, { useMemo } from 'react';
-import { Platform, StyleSheet, TextInput, View } from 'react-native';
+import React, {
+  ComponentRef,
+  forwardRef,
+  useEffect,
+  useImperativeHandle,
+  useMemo,
+  useRef,
+} from 'react';
+import { Platform, StyleSheet, TextInput } from 'react-native';
+import Animated, { SharedValue, useAnimatedStyle } from 'react-native-reanimated';
 import {
   fitTextToBox,
   TEXT_BOX_PAD_X,
@@ -7,11 +15,23 @@ import {
 } from '@/document/textLayout';
 import { TextFontId, TextObject } from '@/document/types';
 
+export interface InlineTextEditorHandle {
+  focus: () => void;
+  blur: () => void;
+  isFocused: () => boolean;
+}
+
 interface InlineTextEditorProps {
   object: TextObject;
   scale: number;
+  liveX: SharedValue<number>;
+  liveY: SharedValue<number>;
+  liveW: SharedValue<number>;
+  liveH: SharedValue<number>;
+  liveRotation: SharedValue<number>;
   onChangeText: (nextText: string) => void;
-  onBlur: () => void;
+  onSubmitDone?: () => void;
+  onBlur?: () => void;
 }
 
 function resolveNativeFontFamily(fontId: TextFontId): string | undefined {
@@ -40,23 +60,62 @@ function resolveNativeFontFamily(fontId: TextFontId): string | undefined {
   }
 }
 
-export function InlineTextEditor({
-  object,
-  scale,
-  onChangeText,
-  onBlur,
-}: InlineTextEditorProps) {
-  const { content, position, dimensions, rotation } = object;
+export const InlineTextEditor = forwardRef<
+  InlineTextEditorHandle,
+  InlineTextEditorProps
+>(function InlineTextEditor(
+  {
+    object,
+    scale,
+    liveX,
+    liveY,
+    liveW,
+    liveH,
+    liveRotation,
+    onChangeText,
+    onSubmitDone,
+    onBlur,
+  },
+  ref
+) {
+  const inputRef = useRef<ComponentRef<typeof TextInput>>(null);
+  const { content, dimensions } = object;
+
+  useImperativeHandle(ref, () => ({
+    focus: () => {
+      inputRef.current?.focus();
+    },
+    blur: () => {
+      inputRef.current?.blur();
+    },
+    isFocused: () => Boolean(inputRef.current?.isFocused()),
+  }));
+
+  useEffect(() => {
+    const handle = requestAnimationFrame(() => {
+      inputRef.current?.focus();
+    });
+    return () => cancelAnimationFrame(handle);
+  }, [object.id]);
 
   const fit = useMemo(
     () => fitTextToBox(content, dimensions.width, dimensions.height),
     [content, dimensions.width, dimensions.height]
   );
 
-  const w = dimensions.width * scale;
-  const h = dimensions.height * scale;
-  const left = position.x * scale - w / 2;
-  const top = position.y * scale - h / 2;
+  const animatedContainerStyle = useAnimatedStyle(() => {
+    const w = liveW.get() * scale;
+    const h = liveH.get() * scale;
+    return {
+      width: w,
+      height: h,
+      transform: [
+        { translateX: liveX.get() * scale - w / 2 },
+        { translateY: liveY.get() * scale - h / 2 },
+        { rotate: `${liveRotation.get()}rad` },
+      ],
+    };
+  }, [scale]);
 
   const textDecorationLine =
     content.underline && content.strikethrough
@@ -71,22 +130,16 @@ export function InlineTextEditor({
   const lineHeightPx = Math.round(fontSizePx * fit.lineHeightMultiplier);
 
   return (
-    <View
-      style={[
-        styles.container,
-        {
-          left,
-          top,
-          width: w,
-          height: h,
-          transform: [{ rotate: `${rotation}rad` }],
-        },
-      ]}
+    <Animated.View
+      pointerEvents="auto"
+      style={[styles.container, animatedContainerStyle]}
     >
       <TextInput
+        ref={inputRef}
         value={content.text}
         onChangeText={onChangeText}
         onBlur={onBlur}
+        onSubmitEditing={onSubmitDone}
         autoFocus
         multiline
         scrollEnabled
@@ -117,14 +170,17 @@ export function InlineTextEditor({
           },
         ]}
       />
-    </View>
+    </Animated.View>
   );
-}
+});
 
 const styles = StyleSheet.create({
   container: {
     position: 'absolute',
+    left: 0,
+    top: 0,
     zIndex: 40,
+    elevation: 6,
   },
   input: {
     flex: 1,

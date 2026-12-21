@@ -35,7 +35,19 @@ export type EditorToolSheet =
   | 'templates'
   | 'layers';
 
+export type TextInteractionState = 'unselected' | 'selected' | 'editing';
+
 export type SaveStatus = 'idle' | 'saving' | 'saved' | 'error';
+
+export function resolveTextInteractionState(
+  objectId: string | null | undefined,
+  selectedObjectId: string | null,
+  editingTextObjectId: string | null
+): TextInteractionState {
+  if (!objectId || selectedObjectId !== objectId) return 'unselected';
+  if (editingTextObjectId === objectId) return 'editing';
+  return 'selected';
+}
 
 const MAX_HISTORY = 30;
 let draftTimer: ReturnType<typeof setTimeout> | null = null;
@@ -134,6 +146,8 @@ function reconcileSyncedVersions(
 interface EditorState {
   activePage: JournalPage | null;
   selectedObjectId: string | null;
+  editingTextObjectId: string | null;
+  textInteractionState: TextInteractionState;
   past: JournalPage[];
   future: JournalPage[];
   isLoading: boolean;
@@ -147,6 +161,8 @@ interface EditorState {
   openPage: (pageId: string) => Promise<void>;
   applyRemotePagePatch: (patch: Partial<JournalPage>) => void;
   selectObject: (objectId: string | null) => void;
+  startEditingText: (objectId: string) => void;
+  finishEditingText: (options?: { preserveSelection?: boolean }) => void;
   setActiveToolSheet: (sheet: EditorToolSheet) => void;
   dismissRecoveryNotice: () => void;
 
@@ -353,10 +369,22 @@ export const useEditorStore = create<EditorState>((set, get) => {
         remotePage.objects.some((obj) => obj.id === latest.selectedObjectId)
           ? latest.selectedObjectId
           : null;
+      const nextEditingId =
+        latest.editingTextObjectId &&
+        nextSelectedId === latest.editingTextObjectId &&
+        remotePage.objects.some((obj) => obj.id === latest.editingTextObjectId)
+          ? latest.editingTextObjectId
+          : null;
 
       set({
         activePage: remotePage,
         selectedObjectId: nextSelectedId,
+        editingTextObjectId: nextEditingId,
+        textInteractionState: resolveTextInteractionState(
+          nextSelectedId,
+          nextSelectedId,
+          nextEditingId
+        ),
         past: [],
         future: [],
         isLoading: false,
@@ -374,6 +402,8 @@ export const useEditorStore = create<EditorState>((set, get) => {
   return {
     activePage: null,
     selectedObjectId: null,
+    editingTextObjectId: null,
+    textInteractionState: 'unselected',
     past: [],
     future: [],
     isLoading: false,
@@ -391,6 +421,8 @@ export const useEditorStore = create<EditorState>((set, get) => {
       set({
         isLoading: true,
         selectedObjectId: null,
+        editingTextObjectId: null,
+        textInteractionState: 'unselected',
         activeToolSheet: 'none',
         pendingElementIds: [],
         deletedElementIds: [],
@@ -457,7 +489,87 @@ export const useEditorStore = create<EditorState>((set, get) => {
       });
     },
 
-    selectObject: (objectId) => set({ selectedObjectId: objectId }),
+    selectObject: (objectId) => {
+      if (!objectId) {
+        set({
+          selectedObjectId: null,
+          editingTextObjectId: null,
+          textInteractionState: 'unselected',
+        });
+        return;
+      }
+      const currentPage = get().activePage;
+      const target = currentPage?.objects.find((o) => o.id === objectId);
+      const isText = target?.objectType === 'text';
+      const currentEditing = get().editingTextObjectId;
+      // Preserve editing state only when re-selecting the exact text box being edited.
+      if (isText && currentEditing === objectId) {
+        set({
+          selectedObjectId: objectId,
+          editingTextObjectId: objectId,
+          textInteractionState: 'editing',
+        });
+        return;
+      }
+      set({
+        selectedObjectId: objectId,
+        editingTextObjectId: null,
+        textInteractionState: isText ? 'selected' : 'unselected',
+      });
+    },
+
+    startEditingText: (objectId) => {
+      const currentPage = get().activePage;
+      const target = currentPage?.objects.find((o) => o.id === objectId);
+      if (!target || target.objectType !== 'text' || target.locked) return;
+      if (
+        get().editingTextObjectId === objectId &&
+        get().textInteractionState === 'editing'
+      ) {
+        return;
+      }
+      // Capture a single undo checkpoint before the editing session begins.
+      const nextPast = currentPage
+        ? [...get().past, currentPage].slice(-MAX_HISTORY)
+        : get().past;
+      set({
+        selectedObjectId: objectId,
+        editingTextObjectId: objectId,
+        textInteractionState: 'editing',
+        past: nextPast,
+        future: [],
+      });
+    },
+
+    finishEditingText: (options) => {
+      const preserveSelection = options?.preserveSelection ?? true;
+      const editingId = get().editingTextObjectId;
+      if (!editingId && get().textInteractionState !== 'editing') return;
+
+      const currentPage = get().activePage;
+      const targetExists = Boolean(
+        editingId && currentPage?.objects.some((o) => o.id === editingId)
+      );
+
+      if (preserveSelection && editingId && targetExists) {
+        set({
+          selectedObjectId: editingId,
+          editingTextObjectId: null,
+          textInteractionState: 'selected',
+        });
+      } else {
+        set({
+          selectedObjectId: preserveSelection ? get().selectedObjectId : null,
+          editingTextObjectId: null,
+          textInteractionState:
+            preserveSelection &&
+            currentPage?.objects.find((o) => o.id === get().selectedObjectId)
+              ?.objectType === 'text'
+              ? 'selected'
+              : 'unselected',
+        });
+      }
+    },
 
     setActiveToolSheet: (sheet) => set({ activeToolSheet: sheet }),
 
@@ -600,8 +712,10 @@ export const useEditorStore = create<EditorState>((set, get) => {
     deleteObject: (objectId) => {
       const current = get().activePage;
       if (!current) return;
-      const nextSelected =
-        get().selectedObjectId === objectId ? null : get().selectedObjectId;
+      const wasSelected = get().selectedObjectId === objectId;
+      const wasEditing = get().editingTextObjectId === objectId;
+      const nextSelected = wasSelected ? null : get().selectedObjectId;
+      const nextEditing = wasEditing ? null : get().editingTextObjectId;
       commitMutation(
         {
           ...current,
@@ -609,6 +723,12 @@ export const useEditorStore = create<EditorState>((set, get) => {
         },
         nextSelected
       );
+      if (wasSelected || wasEditing) {
+        set({
+          editingTextObjectId: nextEditing,
+          textInteractionState: nextEditing ? 'editing' : 'unselected',
+        });
+      }
     },
 
     bringForward: (objectId) => {
@@ -662,12 +782,21 @@ export const useEditorStore = create<EditorState>((set, get) => {
     toggleLockObject: (objectId) => {
       const current = get().activePage;
       if (!current) return;
+      const target = current.objects.find((obj) => obj.id === objectId);
+      const willLock = Boolean(target && !target.locked);
+      const isEditingTarget = get().editingTextObjectId === objectId;
       commitMutation({
         ...current,
         objects: current.objects.map((obj) =>
           obj.id === objectId ? { ...obj, locked: !obj.locked } : obj
         ),
       });
+      if (willLock && isEditingTarget) {
+        set({
+          editingTextObjectId: null,
+          textInteractionState: 'selected',
+        });
+      }
     },
 
     renameObject: (objectId, name) => {
@@ -694,7 +823,11 @@ export const useEditorStore = create<EditorState>((set, get) => {
       if (overlapping.length <= 1) return;
       const idx = overlapping.findIndex((o) => o.id === selectedObjectId);
       const next = overlapping[(idx + 1) % overlapping.length];
-      set({ selectedObjectId: next.id });
+      set({
+        selectedObjectId: next.id,
+        editingTextObjectId: null,
+        textInteractionState: next.objectType === 'text' ? 'selected' : 'unselected',
+      });
     },
 
     applyTemplate: (templateId) => {
@@ -710,6 +843,10 @@ export const useEditorStore = create<EditorState>((set, get) => {
         },
         null
       );
+      set({
+        editingTextObjectId: null,
+        textInteractionState: 'unselected',
+      });
     },
 
     undo: () => {
@@ -726,6 +863,8 @@ export const useEditorStore = create<EditorState>((set, get) => {
         past: past.slice(0, -1),
         future: [activePage, ...future].slice(0, MAX_HISTORY),
         selectedObjectId: null,
+        editingTextObjectId: null,
+        textInteractionState: 'unselected',
         isDirty: true,
         saveStatus: 'idle',
         pendingElementIds: Object.keys(pendingVersionById),
@@ -748,6 +887,8 @@ export const useEditorStore = create<EditorState>((set, get) => {
         past: [...past, activePage].slice(-MAX_HISTORY),
         future: future.slice(1),
         selectedObjectId: null,
+        editingTextObjectId: null,
+        textInteractionState: 'unselected',
         isDirty: true,
         saveStatus: 'idle',
         pendingElementIds: Object.keys(pendingVersionById),

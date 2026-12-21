@@ -10,13 +10,17 @@ import Animated, {
 } from 'react-native-reanimated';
 import { OBJECT_SIZE_LIMITS } from '@/document/constants';
 import { PageObjectType } from '@/document/types';
+import { TextInteractionState } from '@/store/useEditorStore';
 import { DIARY_THEME } from '@/theme/diaryTheme';
 
 interface SelectionOverlayProps {
   visible: boolean;
   locked: boolean;
   isEditingText?: boolean;
+  textInteractionState?: TextInteractionState;
   scale: number;
+  pageWidth?: number;
+  pageHeight?: number;
   objectType: PageObjectType | null;
   liveX: SharedValue<number>;
   liveY: SharedValue<number>;
@@ -38,6 +42,7 @@ interface SelectionOverlayProps {
     h: number,
     rotation: number
   ) => void;
+  onExitEditingText?: () => void;
   onDelete: () => void;
   onToggleLock: () => void;
 }
@@ -52,7 +57,10 @@ export function SelectionOverlay({
   visible,
   locked,
   isEditingText = false,
+  textInteractionState,
   scale,
+  pageWidth = 1080,
+  pageHeight = 1520,
   objectType,
   liveX,
   liveY,
@@ -62,9 +70,12 @@ export function SelectionOverlay({
   isInteracting,
   onLiveTextResize,
   onCommitTransform,
+  onExitEditingText,
   onDelete,
   onToggleLock,
 }: SelectionOverlayProps) {
+  const effectiveEditingText =
+    textInteractionState === 'editing' || isEditingText;
   const startX = useSharedValue(0);
   const startY = useSharedValue(0);
   const startW = useSharedValue(200);
@@ -192,7 +203,7 @@ export function SelectionOverlay({
           : 0;
 
     return Gesture.Pan()
-      .enabled(!locked && isText && !isEditingText)
+      .enabled(!locked && isText && !effectiveEditingText)
       .hitSlop(10)
       .maxPointers(1)
       .onStart(() => {
@@ -261,9 +272,45 @@ export function SelectionOverlay({
       });
   }
 
+  // Drag handle gesture active while editing so users can move the text box without fighting TextInput cursor/selection
+  const editingMoveGesture = Gesture.Pan()
+    .enabled(!locked && isText && effectiveEditingText)
+    .maxPointers(1)
+    .minDistance(2)
+    .onStart(() => {
+      isInteracting.set(true);
+      startX.set(liveX.get());
+      startY.set(liveY.get());
+    })
+    .onUpdate((e) => {
+      const margin = 24;
+      const nextX = Math.max(
+        margin,
+        Math.min(pageWidth - margin, startX.get() + e.translationX / scale)
+      );
+      const nextY = Math.max(
+        margin,
+        Math.min(pageHeight - margin, startY.get() + e.translationY / scale)
+      );
+      liveX.set(nextX);
+      liveY.set(nextY);
+    })
+    .onEnd(() => {
+      runOnJS(onCommitTransform)(
+        liveX.get(),
+        liveY.get(),
+        liveW.get(),
+        liveH.get(),
+        liveRotation.get()
+      );
+    })
+    .onFinalize(() => {
+      isInteracting.set(false);
+    });
+
   // Dedicated top-right rotate handle for text boxes (matches reference image)
   const textRotateGesture = Gesture.Pan()
-    .enabled(!locked && isText && !isEditingText)
+    .enabled(!locked && isText && !effectiveEditingText)
     .hitSlop(10)
     .maxPointers(1)
     .onStart(() => {
@@ -320,7 +367,13 @@ export function SelectionOverlay({
   // Fixed-boundary text selection overlay
   if (isText) {
     return (
-      <View pointerEvents="box-none" style={StyleSheet.absoluteFill}>
+      <View
+        pointerEvents="box-none"
+        style={[
+          StyleSheet.absoluteFill,
+          effectiveEditingText && styles.editingOverlayContainer,
+        ]}
+      >
         <Animated.View
           pointerEvents="box-none"
           style={[styles.selectionBox, boxAnimatedStyle]}
@@ -330,7 +383,7 @@ export function SelectionOverlay({
             style={[
               styles.textBoundaryFrame,
               locked && styles.lockedBoundaryFrame,
-              isEditingText && styles.editingBoundaryFrame,
+              effectiveEditingText && styles.editingBoundaryFrame,
             ]}
           />
 
@@ -358,7 +411,22 @@ export function SelectionOverlay({
                 </View>
               </Pressable>
             </>
-          ) : !isEditingText ? (
+          ) : effectiveEditingText ? (
+            <>
+              {/* Top-center move handle so the text box stays moveable while editing */}
+              <GestureDetector gesture={editingMoveGesture}>
+                <Animated.View
+                  style={[styles.moveHandleTouch, styles.moveHandleTopPos]}
+                  accessibilityRole="adjustable"
+                  accessibilityLabel="Move text box"
+                >
+                  <View style={styles.moveHandlePill}>
+                    <Ionicons name="move" size={12} color="#FFFFFF" />
+                  </View>
+                </Animated.View>
+              </GestureDetector>
+            </>
+          ) : (
             <>
               {/* Top-left & top-right corner action buttons (Delete & Lock, matching other elements) */}
               <Pressable
@@ -444,7 +512,7 @@ export function SelectionOverlay({
                 </Animated.View>
               </GestureDetector>
             </>
-          ) : null}
+          )}
         </Animated.View>
       </View>
     );
@@ -522,6 +590,52 @@ const styles = StyleSheet.create({
     position: 'absolute',
     left: 0,
     top: 0,
+  },
+  editingOverlayContainer: {
+    zIndex: 50,
+    elevation: 8,
+  },
+  exitEditCircle: {
+    width: BUTTON_SIZE,
+    height: BUTTON_SIZE,
+    borderRadius: BUTTON_SIZE / 2,
+    backgroundColor: TEXT_BLUE,
+    borderWidth: 2,
+    borderColor: '#FFFFFF',
+    justifyContent: 'center',
+    alignItems: 'center',
+    shadowColor: '#3A281A',
+    shadowOpacity: 0.24,
+    shadowRadius: 5,
+    shadowOffset: { width: 0, height: 2 },
+    elevation: 5,
+  },
+  moveHandleTouch: {
+    position: 'absolute',
+    width: 48,
+    height: 30,
+    left: '50%',
+    marginLeft: -24,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  moveHandleTopPos: {
+    top: -19,
+  },
+  moveHandlePill: {
+    width: 34,
+    height: 20,
+    borderRadius: 10,
+    backgroundColor: TEXT_BLUE,
+    borderWidth: 1.5,
+    borderColor: '#FFFFFF',
+    justifyContent: 'center',
+    alignItems: 'center',
+    shadowColor: '#3A281A',
+    shadowOpacity: 0.2,
+    shadowRadius: 4,
+    shadowOffset: { width: 0, height: 2 },
+    elevation: 5,
   },
   boundaryFrame: {
     position: 'absolute',

@@ -1,14 +1,20 @@
 import { Ionicons } from '@expo/vector-icons';
 import * as ImagePicker from 'expo-image-picker';
 import { router, useLocalSearchParams } from 'expo-router';
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, {
+  ComponentRef,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import {
   ActivityIndicator,
   Alert,
   AppState,
   Keyboard,
   Modal,
-  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -23,7 +29,10 @@ import Animated, {
   withTiming,
 } from 'react-native-reanimated';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import {
+  SafeAreaView,
+  useSafeAreaInsets,
+} from 'react-native-safe-area-context';
 import { preloadJournalAssets, useSkiaImageMap } from '@/canvas/useSkiaImageMap';
 import { RemoteLiveStroke } from '@/canvas/SkiaPageCanvas';
 import {
@@ -70,11 +79,13 @@ import {
 } from '@/drawing/tools';
 import { ContextualObjectBar } from '@/editor/ContextualObjectBar';
 import { DrawingToolbar } from '@/editor/drawing/DrawingToolbar';
+import { InlineTextEditorHandle } from '@/editor/InlineTextEditor';
 import { InteractiveCanvas } from '@/editor/InteractiveCanvas';
 import { LayerPanel } from '@/editor/LayerPanel';
 import { StickerBrowser } from '@/editor/StickerBrowser';
 import { TextFormattingToolbar } from '@/editor/TextFormattingToolbar';
 import { useJournalEditorSync } from '@/hooks/useJournalEditorSync';
+import { useKeyboardInset } from '@/hooks/useKeyboardInset';
 import { buildPhotoStoragePath } from '@/storage/assetManager';
 import { useEditorStore } from '@/store/useEditorStore';
 import { useLibraryStore } from '@/store/useLibraryStore';
@@ -83,9 +94,16 @@ import { DIARY_THEME } from '@/theme/diaryTheme';
 export default function JournalPageEditorScreen() {
   const { pageId } = useLocalSearchParams<{ pageId: string }>();
   const { width: windowWidth, height: windowHeight } = useWindowDimensions();
+  const insets = useSafeAreaInsets();
 
   const activePage = useEditorStore((state) => state.activePage);
   const selectedObjectId = useEditorStore((state) => state.selectedObjectId);
+  const editingTextObjectId = useEditorStore(
+    (state) => state.editingTextObjectId
+  );
+  const textInteractionState = useEditorStore(
+    (state) => state.textInteractionState
+  );
   const past = useEditorStore((state) => state.past);
   const future = useEditorStore((state) => state.future);
   const isLoading = useEditorStore((state) => state.isLoading);
@@ -96,6 +114,8 @@ export default function JournalPageEditorScreen() {
 
   const openPage = useEditorStore((state) => state.openPage);
   const selectObject = useEditorStore((state) => state.selectObject);
+  const startEditingText = useEditorStore((state) => state.startEditingText);
+  const finishEditingText = useEditorStore((state) => state.finishEditingText);
   const setActiveToolSheet = useEditorStore((state) => state.setActiveToolSheet);
   const dismissRecoveryNotice = useEditorStore(
     (state) => state.dismissRecoveryNotice
@@ -178,20 +198,34 @@ export default function JournalPageEditorScreen() {
     >
   >({});
 
-  // Inline text editing + keyboard tracking
-  const [editingTextObjectId, setEditingTextObjectId] = useState<string | null>(
-    null
-  );
-  const editingTextIdRef = useRef<string | null>(null);
-  const [keyboardHeight, setKeyboardHeight] = useState(0);
+  // Inline text editing + keyboard-aware toolbar tracking
+  const rootRef = useRef<ComponentRef<typeof View> | null>(null);
+  const inlineEditorRef = useRef<InlineTextEditorHandle | null>(null);
+  const [toolbarHeight, setToolbarHeight] = useState(58);
   const [baseRootHeight, setBaseRootHeight] = useState(windowHeight);
-  const [currentRootHeight, setCurrentRootHeight] = useState(windowHeight);
   const [stageBounds, setStageBounds] = useState({
     y: 64,
     width: windowWidth,
     height: 480,
   });
   const canvasShiftY = useSharedValue(0);
+
+  const handleKeyboardDidHide = useCallback(() => {
+    const state = useEditorStore.getState();
+    if (state.textInteractionState === 'editing' || state.editingTextObjectId) {
+      // Closing the keyboard exits editing while preserving text & selection.
+      state.finishEditingText({ preserveSelection: true });
+    }
+  }, []);
+
+  const {
+    isKeyboardOpen,
+    keyboardTopY,
+    keyboardOffsetSV,
+    reconcileLayout,
+  } = useKeyboardInset(rootRef, {
+    onKeyboardHide: handleKeyboardDidHide,
+  });
 
   // Two-finger page viewport zoom (0.55x - 3.0x) & simultaneous vertical/horizontal pan
   const canvasWidthSV = useSharedValue(320);
@@ -296,43 +330,6 @@ export default function JournalPageEditorScreen() {
     };
   }, [flushDraft]);
 
-  useEffect(() => {
-    editingTextIdRef.current = editingTextObjectId;
-  }, [editingTextObjectId]);
-
-  useEffect(() => {
-    const showEvent =
-      Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow';
-    const hideEvent =
-      Platform.OS === 'ios' ? 'keyboardWillHide' : 'keyboardDidHide';
-
-    const showSub = Keyboard.addListener(showEvent, (e) => {
-      setKeyboardHeight(e.endCoordinates.height);
-    });
-    const hideSub = Keyboard.addListener(hideEvent, () => {
-      setKeyboardHeight(0);
-      if (Platform.OS === 'android' && editingTextIdRef.current) {
-        const id = editingTextIdRef.current;
-        editingTextIdRef.current = null;
-        setEditingTextObjectId(null);
-        const latestPage = useEditorStore.getState().activePage;
-        const target = latestPage?.objects.find((o) => o.id === id);
-        if (
-          target &&
-          target.objectType === 'text' &&
-          target.content.text.trim().length === 0
-        ) {
-          useEditorStore.getState().deleteObject(target.id);
-        }
-      }
-    });
-
-    return () => {
-      showSub.remove();
-      hideSub.remove();
-    };
-  }, []);
-
   const assetsById = useMemo(() => {
     const map: Record<string, LocalAsset> = {};
     for (const asset of assets) {
@@ -372,13 +369,6 @@ export default function JournalPageEditorScreen() {
     return findOverlappingObjects(activePage.objects, selectedObjectId).length;
   }, [activePage, selectedObjectId]);
 
-  const isKeyboardOpen = keyboardHeight > 0;
-  const windowResizedDelta = Math.max(0, baseRootHeight - currentRootHeight);
-  const keyboardToolbarBottom = Math.max(
-    0,
-    keyboardHeight - windowResizedDelta
-  );
-
   // Fit 1080x1520 page cleanly inside editor stage
   const maxStageWidth = windowWidth - 24;
   const maxStageHeight = Math.max(
@@ -417,7 +407,12 @@ export default function JournalPageEditorScreen() {
 
   // Keep active inline text box cleanly visible above keyboard & formatting bar
   useEffect(() => {
-    if (!isKeyboardOpen || !editingTextObjectId || !activePage) {
+    if (
+      !isKeyboardOpen ||
+      textInteractionState !== 'editing' ||
+      !editingTextObjectId ||
+      !activePage
+    ) {
       canvasShiftY.set(withTiming(0, { duration: 200 }));
       return;
     }
@@ -437,15 +432,14 @@ export default function JournalPageEditorScreen() {
       canvasCenterYOnScreen +
       ((editingObj.position.y + editingObj.dimensions.height / 2) * canvasScale -
         canvasHeight / 2) *
-      s;
+        s;
     const boxTopOnScreen =
       canvasCenterYOnScreen +
       ((editingObj.position.y - editingObj.dimensions.height / 2) * canvasScale -
         canvasHeight / 2) *
-      s;
+        s;
 
-    const toolbarReserve = 68;
-    const visibleBottomLimit = windowHeight - keyboardHeight - toolbarReserve;
+    const visibleBottomLimit = keyboardTopY - Math.max(48, toolbarHeight) - 10;
     const overflow = boxBottomOnScreen - visibleBottomLimit;
 
     if (overflow > 0) {
@@ -462,13 +456,21 @@ export default function JournalPageEditorScreen() {
     canvasShiftY,
     editingTextObjectId,
     isKeyboardOpen,
-    keyboardHeight,
+    keyboardTopY,
     savedPageScale,
     savedPageTy,
     stageBounds.height,
     stageBounds.y,
-    windowHeight,
+    textInteractionState,
+    toolbarHeight,
   ]);
+
+  const bottomSpacerStyle = useAnimatedStyle(() => {
+    const offset = keyboardOffsetSV.get();
+    return {
+      height: offset > 0 ? offset : isKeyboardOpen ? 0 : insets.bottom,
+    };
+  }, [insets.bottom, isKeyboardOpen]);
 
   const clampPagePan = useCallback(
     (tx: number, ty: number, scale: number) => {
@@ -589,7 +591,7 @@ export default function JournalPageEditorScreen() {
   });
 
   async function handleBack() {
-    setEditingTextObjectId(null);
+    finishEditingText({ preserveSelection: true });
     Keyboard.dismiss();
     const journalId = activePage?.journalId;
     await closeEditor();
@@ -600,7 +602,7 @@ export default function JournalPageEditorScreen() {
   }
 
   async function handleManualSave() {
-    setEditingTextObjectId(null);
+    finishEditingText({ preserveSelection: true });
     Keyboard.dismiss();
     const saved = await commitSave();
     if (saved) {
@@ -609,7 +611,7 @@ export default function JournalPageEditorScreen() {
   }
 
   function enterDrawMode() {
-    setEditingTextObjectId(null);
+    finishEditingText({ preserveSelection: false });
     Keyboard.dismiss();
     selectObject(null);
     setActiveToolSheet('none');
@@ -767,18 +769,15 @@ export default function JournalPageEditorScreen() {
           : INK_COLOR_PALETTE[0],
     });
     addObject(created);
-    commitHistoryCheckpoint();
-    setEditingTextObjectId(created.id);
+    startEditingText(created.id);
   }
 
   const handleStartEditingText = useCallback(
     (obj: PageObject) => {
       if (obj.objectType !== 'text' || obj.locked) return;
-      commitHistoryCheckpoint();
-      selectObject(obj.id);
-      setEditingTextObjectId(obj.id);
+      startEditingText(obj.id);
     },
-    [commitHistoryCheckpoint, selectObject]
+    [startEditingText]
   );
 
   const handleChangeInlineText = useCallback(
@@ -793,21 +792,18 @@ export default function JournalPageEditorScreen() {
   );
 
   const handleFinishEditingText = useCallback(() => {
-    const currentEditingId = editingTextObjectId;
-    setEditingTextObjectId(null);
+    finishEditingText({ preserveSelection: true });
     Keyboard.dismiss();
+  }, [finishEditingText]);
 
-    if (!currentEditingId) return;
-    const latestPage = useEditorStore.getState().activePage;
-    const target = latestPage?.objects.find((o) => o.id === currentEditingId);
-    if (
-      target &&
-      target.objectType === 'text' &&
-      target.content.text.trim().length === 0
-    ) {
-      deleteObject(target.id);
-    }
-  }, [deleteObject, editingTextObjectId]);
+  const handlePreserveTextFocus = useCallback(() => {
+    if (textInteractionState !== 'editing') return;
+    requestAnimationFrame(() => {
+      if (!inlineEditorRef.current?.isFocused()) {
+        inlineEditorRef.current?.focus();
+      }
+    });
+  }, [textInteractionState]);
 
   const handleUpdateSelectedTextContent = useCallback(
     (patch: Partial<TextObjectContent>) => {
@@ -822,7 +818,7 @@ export default function JournalPageEditorScreen() {
   );
 
   function openNewStickyNoteModal() {
-    setEditingTextObjectId(null);
+    finishEditingText({ preserveSelection: false });
     Keyboard.dismiss();
     setComposerMode('sticky_note');
     setEditingObjectId(null);
@@ -905,7 +901,7 @@ export default function JournalPageEditorScreen() {
 
   async function handleInsertPhoto() {
     if (!activePage) return;
-    setEditingTextObjectId(null);
+    finishEditingText({ preserveSelection: true });
     Keyboard.dismiss();
     const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
     if (!permission.granted) {
@@ -993,15 +989,20 @@ export default function JournalPageEditorScreen() {
   return (
     <SafeAreaView
       style={styles.safeArea}
-      edges={['top', 'bottom']}
-      onLayout={(e) => {
-        const h = e.nativeEvent.layout.height;
-        setCurrentRootHeight(h);
-        if (!isKeyboardOpen && h > baseRootHeight - 40) {
-          setBaseRootHeight(h);
-        }
-      }}
+      edges={['top']}
     >
+      <View
+        ref={rootRef}
+        collapsable={false}
+        style={styles.rootInner}
+        onLayout={(e) => {
+          const h = e.nativeEvent.layout.height;
+          if (!isKeyboardOpen && h > baseRootHeight - 40) {
+            setBaseRootHeight(h);
+          }
+          reconcileLayout();
+        }}
+      >
       {/* Minimal floating top chrome */}
       <View style={styles.topBar}>
         <Pressable onPress={() => void handleBack()} style={styles.pillBtn}>
@@ -1093,16 +1094,14 @@ export default function JournalPageEditorScreen() {
             stageHeightSV.set(height);
           }}
         >
-          {/* Touching outside the page canvas immediately clears any active element selection */}
+          {/* Touching outside the page canvas finishes editing (preserving selection) or clears selection */}
           <Pressable
             accessibilityLabel="Canvas backdrop"
             style={StyleSheet.absoluteFill}
             onPressIn={() => {
-              if (editingTextObjectId) {
-                setEditingTextObjectId(null);
-                Keyboard.dismiss();
-              }
-              if (selectedObjectId) {
+              if (textInteractionState === 'editing') {
+                handleFinishEditingText();
+              } else if (selectedObjectId) {
                 selectObject(null);
               }
             }}
@@ -1116,6 +1115,8 @@ export default function JournalPageEditorScreen() {
               imagesByAssetId={imagesByAssetId}
               selectedObjectId={selectedObjectId}
               editingTextObjectId={editingTextObjectId}
+              textInteractionState={textInteractionState}
+              inlineEditorRef={inlineEditorRef}
               isDrawingMode={isDrawingMode}
               drawTool={drawTool}
               isEraserActive={isEraserActive}
@@ -1162,16 +1163,25 @@ export default function JournalPageEditorScreen() {
         />
       ) : null}
 
-      {/* Text formatting toolbar: docked above main toolbar when keyboard closed, above keyboard when open */}
-      {showTextFormattingBar && !isKeyboardOpen ? (
-        <TextFormattingToolbar
-          content={selectedObject.content}
-          isKeyboardOpen={false}
-          isEditingText={Boolean(editingTextObjectId)}
-          onUpdateContent={handleUpdateSelectedTextContent}
-          onStartEditing={() => handleStartEditingText(selectedObject)}
-          onDoneEditing={handleFinishEditingText}
-        />
+      {/* Text formatting toolbar: stays directly above the keyboard when editing, or docked above bottom toolbar otherwise */}
+      {showTextFormattingBar ? (
+        <View
+          style={styles.toolbarSlot}
+          onLayout={(e) => {
+            const h = e.nativeEvent.layout.height;
+            if (h > 0) setToolbarHeight(h);
+          }}
+        >
+          <TextFormattingToolbar
+            content={selectedObject.content}
+            isKeyboardOpen={isKeyboardOpen}
+            isEditingText={textInteractionState === 'editing'}
+            onUpdateContent={handleUpdateSelectedTextContent}
+            onStartEditing={() => handleStartEditingText(selectedObject)}
+            onDoneEditing={handleFinishEditingText}
+            onPreserveFocus={handlePreserveTextFocus}
+          />
+        </View>
       ) : null}
 
       {/* Bottom dock OR Drawing toolbar (hidden when keyboard is open) */}
@@ -1267,24 +1277,8 @@ export default function JournalPageEditorScreen() {
         )
       ) : null}
 
-      {/* Keyboard-attached text formatting toolbar */}
-      {showTextFormattingBar && isKeyboardOpen ? (
-        <View
-          style={[
-            styles.keyboardToolbarOverlay,
-            { bottom: keyboardToolbarBottom },
-          ]}
-        >
-          <TextFormattingToolbar
-            content={selectedObject.content}
-            isKeyboardOpen
-            isEditingText={Boolean(editingTextObjectId)}
-            onUpdateContent={handleUpdateSelectedTextContent}
-            onStartEditing={() => handleStartEditingText(selectedObject)}
-            onDoneEditing={handleFinishEditingText}
-          />
-        </View>
-      ) : null}
+      {/* Single source of truth spacer: keyboard overlap when open, system nav bar inset when closed */}
+      <Animated.View style={[styles.bottomSpacer, bottomSpacerStyle]} />
 
       {/* Sticker library picker sheet */}
       <Modal
@@ -1514,6 +1508,7 @@ export default function JournalPageEditorScreen() {
           </View>
         </View>
       </Modal>
+      </View>
     </SafeAreaView>
   );
 }
@@ -1522,6 +1517,9 @@ const styles = StyleSheet.create({
   safeArea: {
     flex: 1,
     backgroundColor: DIARY_THEME.bgDesk,
+  },
+  rootInner: {
+    flex: 1,
   },
   centered: {
     flex: 1,
@@ -1625,11 +1623,15 @@ const styles = StyleSheet.create({
     paddingHorizontal: 12,
     overflow: 'hidden',
   },
-  keyboardToolbarOverlay: {
-    position: 'absolute',
-    left: 0,
-    right: 0,
+  toolbarSlot: {
+    width: '100%',
     zIndex: 60,
+    elevation: 12,
+    backgroundColor: 'transparent',
+  },
+  bottomSpacer: {
+    width: '100%',
+    backgroundColor: DIARY_THEME.bgDesk,
   },
   bottomDock: {
     flexDirection: 'row',
