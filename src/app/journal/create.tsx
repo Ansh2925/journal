@@ -29,6 +29,11 @@ import {
 } from '@/document/types';
 import { CoverGallery } from '@/library/CoverGallery';
 import { JournalCoverArtwork } from '@/library/JournalCoverArtwork';
+import {
+  PageTemplateThumbnail,
+  PAPER_PREVIEW_TERRACOTTA,
+  PaperPatternThumbnail,
+} from '@/library/JournalPaperPreviews';
 import { useLibraryStore } from '@/store/useLibraryStore';
 import { DIARY_THEME, getTextColorForBackground } from '@/theme/diaryTheme';
 
@@ -394,7 +399,11 @@ function JournalCoverSettingsForm({
         {/* Default paper background */}
         <View style={styles.section}>
           <Text style={styles.sectionLabel}>Default Paper Style</Text>
-          <ScrollView horizontal showsHorizontalScrollIndicator={false}>
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            contentContainerStyle={styles.paperScrollContent}
+          >
             <View style={styles.paperRow}>
               {PAPER_BACKGROUNDS.map((paper) => {
                 const active =
@@ -403,18 +412,37 @@ function JournalCoverSettingsForm({
                   <Pressable
                     key={paper.backgroundId}
                     onPress={() => setDefaultBackground(paper)}
-                    style={[
-                      styles.paperChip,
-                      active && styles.paperChipActive,
+                    accessibilityRole="button"
+                    accessibilityState={{ selected: active }}
+                    accessibilityLabel={`Select ${paper.label} paper style`}
+                    style={({ pressed }) => [
+                      styles.paperCard,
+                      active && styles.paperCardActive,
+                      pressed && styles.cardPressed,
                     ]}
                   >
-                    <View
+                    <View style={styles.paperThumbWrap}>
+                      <PaperPatternThumbnail
+                        paper={paper}
+                        width={90}
+                        height={120}
+                        borderRadius={11}
+                      />
+                      {active ? (
+                        <View style={styles.paperCheckBadge} pointerEvents="none">
+                          <Ionicons name="checkmark" size={12} color="#FFFDF8" />
+                        </View>
+                      ) : null}
+                    </View>
+                    <Text
+                      numberOfLines={1}
                       style={[
-                        styles.paperSwatch,
-                        { backgroundColor: paper.color },
+                        styles.paperLabel,
+                        active && styles.paperLabelActive,
                       ]}
-                    />
-                    <Text style={styles.paperLabel}>{paper.label}</Text>
+                    >
+                      {paper.label}
+                    </Text>
                   </Pressable>
                 );
               })}
@@ -433,28 +461,35 @@ function JournalCoverSettingsForm({
                   <Pressable
                     key={tpl.id}
                     onPress={() => setInitialTemplateId(tpl.id)}
-                    style={[
+                    accessibilityRole="button"
+                    accessibilityState={{ selected: active }}
+                    accessibilityLabel={`Select ${tpl.name} template`}
+                    style={({ pressed }) => [
                       styles.templateCard,
                       active && styles.templateCardActive,
+                      pressed && styles.cardPressed,
                     ]}
                   >
-                    <View
-                      style={[
-                        styles.templateDot,
-                        { backgroundColor: tpl.background.color },
-                      ]}
+                    <PageTemplateThumbnail
+                      template={tpl}
+                      width={64}
+                      height={88}
                     />
-                    <View style={{ flex: 1 }}>
+                    <View style={styles.templateCopy}>
                       <Text style={styles.templateTitle}>{tpl.name}</Text>
-                      <Text style={styles.templateDesc}>{tpl.description}</Text>
+                      <Text numberOfLines={2} style={styles.templateDesc}>
+                        {tpl.description}
+                      </Text>
                     </View>
-                    {active ? (
-                      <Ionicons
-                        name="checkmark-circle"
-                        size={20}
-                        color={DIARY_THEME.accentTerracotta}
-                      />
-                    ) : null}
+                    <Ionicons
+                      name={active ? 'checkmark-circle' : 'ellipse-outline'}
+                      size={22}
+                      color={
+                        active
+                          ? PAPER_PREVIEW_TERRACOTTA
+                          : DIARY_THEME.borderStrong
+                      }
+                    />
                   </Pressable>
                 );
               })}
@@ -728,70 +763,111 @@ const styles = StyleSheet.create({
   choicePillTextActive: {
     color: '#FFFDF8',
   },
+  cardPressed: {
+    transform: [{ scale: 0.98 }],
+    opacity: 0.94,
+  },
+  paperScrollContent: {
+    paddingVertical: 4,
+    paddingRight: 4,
+  },
   paperRow: {
     flexDirection: 'row',
-    gap: 10,
+    gap: 12,
   },
-  paperChip: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    paddingHorizontal: 12,
-    paddingVertical: 9,
-    borderRadius: 12,
+  paperCard: {
+    width: 102,
+    padding: 5,
+    paddingBottom: 8,
+    borderRadius: 15,
     backgroundColor: DIARY_THEME.bgCard,
     borderWidth: 1,
     borderColor: DIARY_THEME.borderWarm,
+    alignItems: 'center',
+    shadowColor: DIARY_THEME.shadowColor,
+    shadowOpacity: 0.08,
+    shadowRadius: 6,
+    shadowOffset: { width: 0, height: 3 },
+    elevation: 2,
   },
-  paperChipActive: {
-    borderColor: DIARY_THEME.accentTerracotta,
+  paperCardActive: {
+    borderColor: PAPER_PREVIEW_TERRACOTTA,
     borderWidth: 2,
+    shadowOpacity: 0.16,
+    shadowRadius: 9,
+    elevation: 4,
   },
-  paperSwatch: {
+  paperThumbWrap: {
+    position: 'relative',
+  },
+  paperCheckBadge: {
+    position: 'absolute',
+    top: 6,
+    right: 6,
     width: 20,
     height: 20,
-    borderRadius: 6,
-    borderWidth: 1,
-    borderColor: DIARY_THEME.borderStrong,
+    borderRadius: 10,
+    backgroundColor: PAPER_PREVIEW_TERRACOTTA,
+    borderWidth: 1.5,
+    borderColor: '#FFFDF8',
+    alignItems: 'center',
+    justifyContent: 'center',
+    shadowColor: '#000',
+    shadowOpacity: 0.2,
+    shadowRadius: 3,
+    shadowOffset: { width: 0, height: 1 },
+    elevation: 3,
   },
   paperLabel: {
-    fontSize: 13,
+    marginTop: 7,
+    fontSize: 11.5,
     fontWeight: '600',
     color: DIARY_THEME.inkPrimary,
+    textAlign: 'center',
+  },
+  paperLabelActive: {
+    color: PAPER_PREVIEW_TERRACOTTA,
+    fontWeight: '700',
   },
   templateList: {
-    gap: 10,
+    gap: 12,
   },
   templateCard: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 12,
+    gap: 14,
     backgroundColor: DIARY_THEME.bgCard,
     borderWidth: 1,
     borderColor: DIARY_THEME.borderWarm,
-    borderRadius: 14,
+    borderRadius: 16,
     padding: 12,
+    shadowColor: DIARY_THEME.shadowColor,
+    shadowOpacity: 0.06,
+    shadowRadius: 6,
+    shadowOffset: { width: 0, height: 3 },
+    elevation: 2,
   },
   templateCardActive: {
-    borderColor: DIARY_THEME.accentTerracotta,
+    borderColor: PAPER_PREVIEW_TERRACOTTA,
     borderWidth: 2,
+    shadowOpacity: 0.14,
+    shadowRadius: 9,
+    elevation: 4,
   },
-  templateDot: {
-    width: 32,
-    height: 40,
-    borderRadius: 6,
-    borderWidth: 1,
-    borderColor: DIARY_THEME.borderStrong,
+  templateCopy: {
+    flex: 1,
+    justifyContent: 'center',
   },
   templateTitle: {
-    fontSize: 14,
+    fontSize: 15,
     fontWeight: '700',
     color: DIARY_THEME.inkPrimary,
   },
   templateDesc: {
-    fontSize: 12,
+    fontSize: 12.5,
+    lineHeight: 17,
     color: DIARY_THEME.inkSecondary,
-    marginTop: 2,
+    marginTop: 3,
   },
   deleteBtn: {
     marginTop: 8,

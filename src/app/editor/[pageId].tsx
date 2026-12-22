@@ -349,9 +349,9 @@ export default function JournalPageEditorScreen() {
     const priorityOffset =
       currentIndex >= 0
         ? adjacentPages.findIndex((p) => {
-            const origIdx = siblingPages.findIndex((s) => s.id === p.id);
-            return Math.abs(origIdx - currentIndex) === 1;
-          })
+          const origIdx = siblingPages.findIndex((s) => s.id === p.id);
+          return Math.abs(origIdx - currentIndex) === 1;
+        })
         : 0;
     return preloadJournalAssets(adjacentPages, assetsById, {
       priorityPageIndex: Math.max(0, priorityOffset),
@@ -432,12 +432,12 @@ export default function JournalPageEditorScreen() {
       canvasCenterYOnScreen +
       ((editingObj.position.y + editingObj.dimensions.height / 2) * canvasScale -
         canvasHeight / 2) *
-        s;
+      s;
     const boxTopOnScreen =
       canvasCenterYOnScreen +
       ((editingObj.position.y - editingObj.dimensions.height / 2) * canvasScale -
         canvasHeight / 2) *
-        s;
+      s;
 
     const visibleBottomLimit = keyboardTopY - Math.max(48, toolbarHeight) - 10;
     const overflow = boxBottomOnScreen - visibleBottomLimit;
@@ -1003,511 +1003,511 @@ export default function JournalPageEditorScreen() {
           reconcileLayout();
         }}
       >
-      {/* Minimal floating top chrome */}
-      <View style={styles.topBar}>
-        <Pressable onPress={() => void handleBack()} style={styles.pillBtn}>
-          <Ionicons name="chevron-back" size={20} color={DIARY_THEME.inkPrimary} />
-        </Pressable>
-
-        <View style={styles.historyGroup}>
-          <Pressable
-            disabled={past.length === 0}
-            onPress={undo}
-            style={[styles.pillBtn, past.length === 0 && styles.disabledBtn]}
-          >
-            <Ionicons
-              name="arrow-undo-outline"
-              size={18}
-              color={DIARY_THEME.inkPrimary}
-            />
+        {/* Minimal floating top chrome */}
+        <View style={styles.topBar}>
+          <Pressable onPress={() => void handleBack()} style={styles.pillBtn}>
+            <Ionicons name="chevron-back" size={20} color={DIARY_THEME.inkPrimary} />
           </Pressable>
-          <Pressable
-            disabled={future.length === 0}
-            onPress={redo}
-            style={[styles.pillBtn, future.length === 0 && styles.disabledBtn]}
-          >
-            <Ionicons
-              name="arrow-redo-outline"
-              size={18}
-              color={DIARY_THEME.inkPrimary}
-            />
-          </Pressable>
-          <Pressable
-            onPress={() =>
-              setActiveToolSheet(
-                activeToolSheet === 'layers' ? 'none' : 'layers'
-              )
-            }
-            style={styles.layersTopBtn}
-          >
-            <Ionicons
-              name="layers-outline"
-              size={16}
-              color={DIARY_THEME.inkPrimary}
-            />
-            <Text style={styles.layersTopText}>{activePage.objects.length}</Text>
-          </Pressable>
-        </View>
 
-        <Pressable
-          onPress={() => void handleManualSave()}
-          style={[
-            styles.savePill,
-            !isDirty && saveStatus === 'saved' && styles.savedPill,
-          ]}
-        >
-          <Text
-            style={[
-              styles.savePillText,
-              !isDirty && saveStatus === 'saved' && styles.savedPillText,
-            ]}
-          >
-            {saveStatus === 'saving'
-              ? 'Saving...'
-              : isDirty
-                ? 'Save'
-                : 'Saved'}
-          </Text>
-        </Pressable>
-      </View>
-
-      {hasRecoveredDraft ? (
-        <View style={styles.recoveryBanner}>
-          <Text style={styles.recoveryText}>
-            Unsaved edits recovered from local storage.
-          </Text>
-          <Pressable onPress={dismissRecoveryNotice}>
-            <Text style={styles.recoveryDismiss}>Dismiss</Text>
-          </Pressable>
-        </View>
-      ) : null}
-
-      {/* Freeform Skia canvas stage with outside-touch deselection + 2-finger zoom & pan */}
-      <GestureDetector gesture={pageViewportGesture}>
-        <View
-          collapsable={false}
-          style={styles.stage}
-          onLayout={(e) => {
-            const { y, width, height } = e.nativeEvent.layout;
-            setStageBounds({ y, width, height });
-            stageWidthSV.set(width);
-            stageHeightSV.set(height);
-          }}
-        >
-          {/* Touching outside the page canvas finishes editing (preserving selection) or clears selection */}
-          <Pressable
-            accessibilityLabel="Canvas backdrop"
-            style={StyleSheet.absoluteFill}
-            onPressIn={() => {
-              if (textInteractionState === 'editing') {
-                handleFinishEditingText();
-              } else if (selectedObjectId) {
-                selectObject(null);
-              }
-            }}
-          />
-
-          <Animated.View style={stageAnimatedStyle}>
-            <InteractiveCanvas
-              page={activePage}
-              width={canvasWidth}
-              height={canvasHeight}
-              imagesByAssetId={imagesByAssetId}
-              selectedObjectId={selectedObjectId}
-              editingTextObjectId={editingTextObjectId}
-              textInteractionState={textInteractionState}
-              inlineEditorRef={inlineEditorRef}
-              isDrawingMode={isDrawingMode}
-              drawTool={drawTool}
-              isEraserActive={isEraserActive}
-              eraserMode={eraserMode}
-              drawColor={drawColor}
-              drawStrokeWidth={drawStrokeWidth}
-              remoteLiveStrokes={remoteLiveStrokes}
-              gesturesEnabled={!textModalOpen && activeToolSheet === 'none'}
-              onSelectObject={selectObject}
-              onDoubleTapObject={openEditForObject}
-              onStartEditingText={handleStartEditingText}
-              onChangeInlineText={handleChangeInlineText}
-              onFinishEditingText={handleFinishEditingText}
-              onCommitTransform={updateObjectTransform}
-              onDeleteObject={deleteObject}
-              onToggleLockObject={toggleLockObject}
-              onStrokeStart={handleStrokeStart}
-              onStrokeProgress={handleStrokeProgress}
-              onCompleteStroke={handleCompleteStroke}
-              onEraseStart={handleEraseStart}
-              onEraseMove={handleEraseAtPoint}
-              onEraseEnd={handleEraseEnd}
-            />
-          </Animated.View>
-        </View>
-      </GestureDetector>
-
-      {/* Contextual toolbar (hidden while keyboard is open to keep focus on text formatting) */}
-      {selectedObject && !isDrawingMode && !isKeyboardOpen ? (
-        <ContextualObjectBar
-          object={selectedObject}
-          overlappingCount={overlappingCount}
-          // onEdit={openEditForObject}
-          onDuplicate={() => duplicateObject(selectedObject.id)}
-          onBringForward={() => bringForward(selectedObject.id)}
-          onSendBackward={() => sendBackward(selectedObject.id)}
-          onBringToFront={() => bringToFront(selectedObject.id)}
-          onSendToBack={() => sendToBack(selectedObject.id)}
-          // onToggleLock={() => toggleLockObject(selectedObject.id)}
-          onCycleOverlap={cycleOverlappingSelection}
-          onOpenLayers={() => setActiveToolSheet('layers')}
-          onNudge={nudgeSelected}
-          onCyclePhotoFrame={handleCyclePhotoFrame}
-        />
-      ) : null}
-
-      {/* Text formatting toolbar: stays directly above the keyboard when editing, or docked above bottom toolbar otherwise */}
-      {showTextFormattingBar ? (
-        <View
-          style={styles.toolbarSlot}
-          onLayout={(e) => {
-            const h = e.nativeEvent.layout.height;
-            if (h > 0) setToolbarHeight(h);
-          }}
-        >
-          <TextFormattingToolbar
-            content={selectedObject.content}
-            isKeyboardOpen={isKeyboardOpen}
-            isEditingText={textInteractionState === 'editing'}
-            onUpdateContent={handleUpdateSelectedTextContent}
-            onStartEditing={() => handleStartEditingText(selectedObject)}
-            onDoneEditing={handleFinishEditingText}
-            onPreserveFocus={handlePreserveTextFocus}
-          />
-        </View>
-      ) : null}
-
-      {/* Bottom dock OR Drawing toolbar (hidden when keyboard is open) */}
-      {!isKeyboardOpen ? (
-        isDrawingMode ? (
-          <DrawingToolbar
-            activeTool={drawTool}
-            isEraserActive={isEraserActive}
-            eraserMode={eraserMode}
-            color={drawColor}
-            customColors={customColors}
-            strokeWidth={drawStrokeWidth}
-            canUndo={past.length > 0}
-            canRedo={future.length > 0}
-            hasDrawings={activePage.objects.some((o) => o.objectType === 'drawing')}
-            onSelectTool={(tool) => {
-              setIsEraserActive(false);
-              setDrawTool(tool);
-            }}
-            onSelectEraser={() => setIsEraserActive(true)}
-            onChangeEraserMode={setEraserMode}
-            onSelectColor={(hex) => {
-              setIsEraserActive(false);
-              setDrawColor(hex);
-            }}
-            onAddCustomColor={handleAddCustomColor}
-            onSelectWidth={setDrawStrokeWidth}
-            onUndo={handleDrawingUndo}
-            onRedo={redo}
-            onClearDrawings={handleClearDrawings}
-            onDone={exitDrawMode}
-          />
-        ) : (
-          <View style={styles.bottomDock}>
-            <Pressable onPress={handleAddNewText} style={styles.dockItem}>
-              <Ionicons name="text" size={19} color={DIARY_THEME.inkPrimary} />
-              <Text style={styles.dockLabel}>Text</Text>
-            </Pressable>
-
-            <Pressable onPress={() => void handleInsertPhoto()} style={styles.dockItem}>
-              <Ionicons name="image-outline" size={19} color={DIARY_THEME.inkPrimary} />
-              <Text style={styles.dockLabel}>Photo</Text>
-            </Pressable>
-
+          <View style={styles.historyGroup}>
             <Pressable
-              onPress={() =>
-                setActiveToolSheet(
-                  activeToolSheet === 'stickers' ? 'none' : 'stickers'
-                )
-              }
-              style={styles.dockItem}
-            >
-              <Ionicons name="happy-outline" size={19} color={DIARY_THEME.inkPrimary} />
-              <Text style={styles.dockLabel}>Sticker</Text>
-            </Pressable>
-
-            <Pressable onPress={openNewStickyNoteModal} style={styles.dockItem}>
-              <Ionicons name="document-outline" size={19} color={DIARY_THEME.inkPrimary} />
-              <Text style={styles.dockLabel}>Note</Text>
-            </Pressable>
-
-            <Pressable onPress={enterDrawMode} style={styles.dockItem}>
-              <Ionicons name="brush-outline" size={19} color={DIARY_THEME.inkPrimary} />
-              <Text style={styles.dockLabel}>Draw</Text>
-            </Pressable>
-
-            <Pressable
-              onPress={() =>
-                setActiveToolSheet(
-                  activeToolSheet === 'decorative' ? 'none' : 'decorative'
-                )
-              }
-              style={styles.dockItem}
-            >
-              <Ionicons name="ribbon-outline" size={19} color={DIARY_THEME.inkPrimary} />
-              <Text style={styles.dockLabel}>Decor</Text>
-            </Pressable>
-
-            <Pressable
-              onPress={() =>
-                setActiveToolSheet(activeToolSheet === 'paper' ? 'none' : 'paper')
-              }
-              style={styles.dockItem}
+              disabled={past.length === 0}
+              onPress={undo}
+              style={[styles.pillBtn, past.length === 0 && styles.disabledBtn]}
             >
               <Ionicons
-                name="color-palette-outline"
-                size={19}
+                name="arrow-undo-outline"
+                size={18}
                 color={DIARY_THEME.inkPrimary}
               />
-              <Text style={styles.dockLabel}>Paper</Text>
+            </Pressable>
+            <Pressable
+              disabled={future.length === 0}
+              onPress={redo}
+              style={[styles.pillBtn, future.length === 0 && styles.disabledBtn]}
+            >
+              <Ionicons
+                name="arrow-redo-outline"
+                size={18}
+                color={DIARY_THEME.inkPrimary}
+              />
+            </Pressable>
+            <Pressable
+              onPress={() =>
+                setActiveToolSheet(
+                  activeToolSheet === 'layers' ? 'none' : 'layers'
+                )
+              }
+              style={styles.layersTopBtn}
+            >
+              <Ionicons
+                name="layers-outline"
+                size={16}
+                color={DIARY_THEME.inkPrimary}
+              />
+              <Text style={styles.layersTopText}>{activePage.objects.length}</Text>
             </Pressable>
           </View>
-        )
-      ) : null}
 
-      {/* Single source of truth spacer: keyboard overlap when open, system nav bar inset when closed */}
-      <Animated.View style={[styles.bottomSpacer, bottomSpacerStyle]} />
-
-      {/* Sticker library picker sheet */}
-      <Modal
-        visible={activeToolSheet === 'stickers'}
-        animationType="slide"
-        presentationStyle="pageSheet"
-        onRequestClose={() => setActiveToolSheet('none')}
-      >
-        <SafeAreaView style={styles.stickerSheetSafe} edges={['top', 'bottom']}>
-          <StickerBrowser
-            onClose={() => setActiveToolSheet('none')}
-            onSelectSticker={(sticker) => {
-              addObject(
-                createStickerObject(sticker.id, activePage.objects.length + 1, {
-                  centerX: activePage.dimensions.width / 2,
-                  centerY: activePage.dimensions.height / 2,
-                })
-              );
-              setActiveToolSheet('none');
-            }}
-          />
-        </SafeAreaView>
-      </Modal>
-
-      {/* Layer management panel */}
-      <LayerPanel
-        visible={activeToolSheet === 'layers'}
-        objects={activePage.objects}
-        selectedObjectId={selectedObjectId}
-        assetsById={assetsById}
-        onClose={() => setActiveToolSheet('none')}
-        onSelectObject={selectObject}
-        onReorder={reorderObjects}
-        onToggleLock={toggleLockObject}
-        onRename={renameObject}
-        onBringToFront={bringToFront}
-        onSendToBack={sendToBack}
-        onDelete={deleteObject}
-      />
-
-      {/* Decorative elements sheet */}
-      <Modal
-        visible={activeToolSheet === 'decorative'}
-        transparent
-        animationType="slide"
-        onRequestClose={() => setActiveToolSheet('none')}
-      >
-        <Pressable
-          style={styles.modalBackdrop}
-          onPress={() => setActiveToolSheet('none')}
-        >
-          <Pressable style={styles.sheetCard} onPress={() => { }}>
-            <Text style={styles.sheetTitle}>Decorative Scrapbook Elements</Text>
-            <View style={styles.decorGrid}>
-              {DECORATIVE_PRESETS.map((preset) => (
-                <Pressable
-                  key={preset.id}
-                  onPress={() => {
-                    addObject(
-                      createDecorativeObject(
-                        activePage.objects.length + 1,
-                        preset.id
-                      )
-                    );
-                    setActiveToolSheet('none');
-                  }}
-                  style={styles.decorCard}
-                >
-                  <View
-                    style={[
-                      styles.decorSwatch,
-                      { backgroundColor: preset.primaryColor },
-                    ]}
-                  />
-                  <Text style={styles.decorName}>{preset.name}</Text>
-                </Pressable>
-              ))}
-            </View>
-          </Pressable>
-        </Pressable>
-      </Modal>
-
-      {/* Paper background & template sheet */}
-      <Modal
-        visible={activeToolSheet === 'paper'}
-        transparent
-        animationType="slide"
-        onRequestClose={() => setActiveToolSheet('none')}
-      >
-        <Pressable
-          style={styles.modalBackdrop}
-          onPress={() => setActiveToolSheet('none')}
-        >
-          <Pressable style={styles.sheetCard} onPress={() => { }}>
-            <Text style={styles.sheetTitle}>Paper Background</Text>
-            <ScrollView horizontal showsHorizontalScrollIndicator={false}>
-              <View style={styles.paperList}>
-                {PAPER_BACKGROUNDS.map((paper) => {
-                  const selected =
-                    activePage.background.backgroundId === paper.backgroundId;
-                  return (
-                    <Pressable
-                      key={paper.backgroundId}
-                      onPress={() => {
-                        updateBackground(paper);
-                        setActiveToolSheet('none');
-                      }}
-                      style={[styles.paperItem, selected && styles.paperItemActive]}
-                    >
-                      <View
-                        style={[
-                          styles.paperPreview,
-                          { backgroundColor: paper.color },
-                        ]}
-                      />
-                      <Text style={styles.paperName}>{paper.label}</Text>
-                    </Pressable>
-                  );
-                })}
-              </View>
-            </ScrollView>
-
-            <Text style={[styles.sheetTitle, { marginTop: 18 }]}>
-              Apply Starter Template
-            </Text>
-            <View style={styles.templatePills}>
-              {PAGE_TEMPLATES.map((tpl) => (
-                <Pressable
-                  key={tpl.id}
-                  onPress={() => {
-                    applyTemplate(tpl.id);
-                    setActiveToolSheet('none');
-                  }}
-                  style={styles.tplChip}
-                >
-                  <Text style={styles.tplChipText}>{tpl.name}</Text>
-                </Pressable>
-              ))}
-            </View>
-          </Pressable>
-        </Pressable>
-      </Modal>
-
-      {/* Sticky Note / Banner composer modal */}
-      <Modal
-        visible={textModalOpen}
-        transparent
-        animationType="slide"
-        onRequestClose={() => setTextModalOpen(false)}
-      >
-        <View style={styles.modalBackdrop}>
-          <View style={styles.sheetCard}>
-            <View style={styles.composerHeader}>
-              <Pressable onPress={() => setTextModalOpen(false)}>
-                <Text style={styles.cancelText}>Cancel</Text>
-              </Pressable>
-              <Text style={styles.sheetTitle}>
-                {composerMode === 'sticky_note' ? 'Sticky Note' : 'Banner Label'}
-              </Text>
-              <Pressable onPress={handleConfirmTextComposer}>
-                <Text style={styles.doneText}>Done</Text>
-              </Pressable>
-            </View>
-
-            <TextInput
-              value={draftText}
-              onChangeText={setDraftText}
-              multiline={composerMode !== 'banner'}
-              autoFocus
-              placeholder="Write your thoughts..."
-              placeholderTextColor={DIARY_THEME.inkMuted}
+          <Pressable
+            onPress={() => void handleManualSave()}
+            style={[
+              styles.savePill,
+              !isDirty && saveStatus === 'saved' && styles.savedPill,
+            ]}
+          >
+            <Text
               style={[
-                styles.composerInput,
-                composerMode === 'sticky_note' && {
-                  backgroundColor: draftNoteColor,
-                },
-                { color: composerMode === 'banner' ? DIARY_THEME.inkPrimary : draftColor },
+                styles.savePillText,
+                !isDirty && saveStatus === 'saved' && styles.savedPillText,
               ]}
+            >
+              {saveStatus === 'saving'
+                ? 'Saving...'
+                : isDirty
+                  ? 'Save'
+                  : 'Saved'}
+            </Text>
+          </Pressable>
+        </View>
+
+        {hasRecoveredDraft ? (
+          <View style={styles.recoveryBanner}>
+            <Text style={styles.recoveryText}>
+              Unsaved edits recovered from local storage.
+            </Text>
+            <Pressable onPress={dismissRecoveryNotice}>
+              <Text style={styles.recoveryDismiss}>Dismiss</Text>
+            </Pressable>
+          </View>
+        ) : null}
+
+        {/* Freeform Skia canvas stage with outside-touch deselection + 2-finger zoom & pan */}
+        <GestureDetector gesture={pageViewportGesture}>
+          <View
+            collapsable={false}
+            style={styles.stage}
+            onLayout={(e) => {
+              const { y, width, height } = e.nativeEvent.layout;
+              setStageBounds({ y, width, height });
+              stageWidthSV.set(width);
+              stageHeightSV.set(height);
+            }}
+          >
+            {/* Touching outside the page canvas finishes editing (preserving selection) or clears selection */}
+            <Pressable
+              accessibilityLabel="Canvas backdrop"
+              style={StyleSheet.absoluteFill}
+              onPressIn={() => {
+                if (textInteractionState === 'editing') {
+                  handleFinishEditingText();
+                } else if (selectedObjectId) {
+                  selectObject(null);
+                }
+              }}
             />
 
-            {composerMode !== 'banner' ? (
-              <>
-                <Text style={styles.pickerLabel}>Typography</Text>
-                <ScrollView horizontal showsHorizontalScrollIndicator={false}>
-                  <View style={styles.optionRow}>
-                    {TEXT_FONT_OPTIONS.map((font) => {
-                      const active = draftFontId === font.id;
-                      return (
-                        <Pressable
-                          key={font.id}
-                          onPress={() => setDraftFontId(font.id)}
-                          style={[styles.fontChip, active && styles.fontChipActive]}
-                        >
-                          <Text
-                            style={[
-                              styles.fontChipText,
-                              active && styles.fontChipTextActive,
-                            ]}
-                          >
-                            {font.label}
-                          </Text>
-                        </Pressable>
-                      );
-                    })}
-                  </View>
-                </ScrollView>
+            <Animated.View style={stageAnimatedStyle}>
+              <InteractiveCanvas
+                page={activePage}
+                width={canvasWidth}
+                height={canvasHeight}
+                imagesByAssetId={imagesByAssetId}
+                selectedObjectId={selectedObjectId}
+                editingTextObjectId={editingTextObjectId}
+                textInteractionState={textInteractionState}
+                inlineEditorRef={inlineEditorRef}
+                isDrawingMode={isDrawingMode}
+                drawTool={drawTool}
+                isEraserActive={isEraserActive}
+                eraserMode={eraserMode}
+                drawColor={drawColor}
+                drawStrokeWidth={drawStrokeWidth}
+                remoteLiveStrokes={remoteLiveStrokes}
+                gesturesEnabled={!textModalOpen && activeToolSheet === 'none'}
+                onSelectObject={selectObject}
+                onDoubleTapObject={openEditForObject}
+                onStartEditingText={handleStartEditingText}
+                onChangeInlineText={handleChangeInlineText}
+                onFinishEditingText={handleFinishEditingText}
+                onCommitTransform={updateObjectTransform}
+                onDeleteObject={deleteObject}
+                onToggleLockObject={toggleLockObject}
+                onStrokeStart={handleStrokeStart}
+                onStrokeProgress={handleStrokeProgress}
+                onCompleteStroke={handleCompleteStroke}
+                onEraseStart={handleEraseStart}
+                onEraseMove={handleEraseAtPoint}
+                onEraseEnd={handleEraseEnd}
+              />
+            </Animated.View>
+          </View>
+        </GestureDetector>
 
-                <Text style={styles.pickerLabel}>Note Color</Text>
-                <View style={styles.colorDots}>
-                  {STICKY_NOTE_COLORS.map((hex) => {
-                    const selected = draftNoteColor === hex;
+        {/* Contextual toolbar (hidden while keyboard is open to keep focus on text formatting) */}
+        {selectedObject && !isDrawingMode && !isKeyboardOpen ? (
+          <ContextualObjectBar
+            object={selectedObject}
+            overlappingCount={overlappingCount}
+            // onEdit={openEditForObject}
+            onDuplicate={() => duplicateObject(selectedObject.id)}
+            onBringForward={() => bringForward(selectedObject.id)}
+            onSendBackward={() => sendBackward(selectedObject.id)}
+            onBringToFront={() => bringToFront(selectedObject.id)}
+            onSendToBack={() => sendToBack(selectedObject.id)}
+            // onToggleLock={() => toggleLockObject(selectedObject.id)}
+            onCycleOverlap={cycleOverlappingSelection}
+            onOpenLayers={() => setActiveToolSheet('layers')}
+            onNudge={nudgeSelected}
+            onCyclePhotoFrame={handleCyclePhotoFrame}
+          />
+        ) : null}
+
+        {/* Text formatting toolbar: stays directly above the keyboard when editing, or docked above bottom toolbar otherwise */}
+        {showTextFormattingBar ? (
+          <View
+            style={styles.toolbarSlot}
+            onLayout={(e) => {
+              const h = e.nativeEvent.layout.height;
+              if (h > 0) setToolbarHeight(h);
+            }}
+          >
+            <TextFormattingToolbar
+              content={selectedObject.content}
+              isKeyboardOpen={isKeyboardOpen}
+              isEditingText={textInteractionState === 'editing'}
+              onUpdateContent={handleUpdateSelectedTextContent}
+              onStartEditing={() => handleStartEditingText(selectedObject)}
+              onDoneEditing={handleFinishEditingText}
+              onPreserveFocus={handlePreserveTextFocus}
+            />
+          </View>
+        ) : null}
+
+        {/* Bottom dock OR Drawing toolbar (hidden when keyboard is open) */}
+        {!isKeyboardOpen ? (
+          isDrawingMode ? (
+            <DrawingToolbar
+              activeTool={drawTool}
+              isEraserActive={isEraserActive}
+              eraserMode={eraserMode}
+              color={drawColor}
+              customColors={customColors}
+              strokeWidth={drawStrokeWidth}
+              canUndo={past.length > 0}
+              canRedo={future.length > 0}
+              hasDrawings={activePage.objects.some((o) => o.objectType === 'drawing')}
+              onSelectTool={(tool) => {
+                setIsEraserActive(false);
+                setDrawTool(tool);
+              }}
+              onSelectEraser={() => setIsEraserActive(true)}
+              onChangeEraserMode={setEraserMode}
+              onSelectColor={(hex) => {
+                setIsEraserActive(false);
+                setDrawColor(hex);
+              }}
+              onAddCustomColor={handleAddCustomColor}
+              onSelectWidth={setDrawStrokeWidth}
+              onUndo={handleDrawingUndo}
+              onRedo={redo}
+              onClearDrawings={handleClearDrawings}
+              onDone={exitDrawMode}
+            />
+          ) : (
+            <View style={styles.bottomDock}>
+              <Pressable onPress={handleAddNewText} style={styles.dockItem}>
+                <Ionicons name="text" size={19} color={DIARY_THEME.inkPrimary} />
+                <Text style={styles.dockLabel}>Text</Text>
+              </Pressable>
+
+              <Pressable onPress={() => void handleInsertPhoto()} style={styles.dockItem}>
+                <Ionicons name="image-outline" size={19} color={DIARY_THEME.inkPrimary} />
+                <Text style={styles.dockLabel}>Photo</Text>
+              </Pressable>
+
+              <Pressable
+                onPress={() =>
+                  setActiveToolSheet(
+                    activeToolSheet === 'stickers' ? 'none' : 'stickers'
+                  )
+                }
+                style={styles.dockItem}
+              >
+                <Ionicons name="happy-outline" size={19} color={DIARY_THEME.inkPrimary} />
+                <Text style={styles.dockLabel}>Sticker</Text>
+              </Pressable>
+
+              <Pressable onPress={openNewStickyNoteModal} style={styles.dockItem}>
+                <Ionicons name="document-outline" size={19} color={DIARY_THEME.inkPrimary} />
+                <Text style={styles.dockLabel}>Note</Text>
+              </Pressable>
+
+              <Pressable onPress={enterDrawMode} style={styles.dockItem}>
+                <Ionicons name="brush-outline" size={19} color={DIARY_THEME.inkPrimary} />
+                <Text style={styles.dockLabel}>Draw</Text>
+              </Pressable>
+
+              <Pressable
+                onPress={() =>
+                  setActiveToolSheet(
+                    activeToolSheet === 'decorative' ? 'none' : 'decorative'
+                  )
+                }
+                style={styles.dockItem}
+              >
+                <Ionicons name="ribbon-outline" size={19} color={DIARY_THEME.inkPrimary} />
+                <Text style={styles.dockLabel}>Decor</Text>
+              </Pressable>
+
+              <Pressable
+                onPress={() =>
+                  setActiveToolSheet(activeToolSheet === 'paper' ? 'none' : 'paper')
+                }
+                style={styles.dockItem}
+              >
+                <Ionicons
+                  name="color-palette-outline"
+                  size={19}
+                  color={DIARY_THEME.inkPrimary}
+                />
+                <Text style={styles.dockLabel}>Paper</Text>
+              </Pressable>
+            </View>
+          )
+        ) : null}
+
+        {/* Single source of truth spacer: keyboard overlap when open, system nav bar inset when closed */}
+        <Animated.View style={[styles.bottomSpacer, bottomSpacerStyle]} />
+
+        {/* Sticker library picker sheet */}
+        <Modal
+          visible={activeToolSheet === 'stickers'}
+          animationType="slide"
+          presentationStyle="pageSheet"
+          onRequestClose={() => setActiveToolSheet('none')}
+        >
+          <SafeAreaView style={styles.stickerSheetSafe} edges={['top', 'bottom']}>
+            <StickerBrowser
+              onClose={() => setActiveToolSheet('none')}
+              onSelectSticker={(sticker) => {
+                addObject(
+                  createStickerObject(sticker.id, activePage.objects.length + 1, {
+                    centerX: activePage.dimensions.width / 2,
+                    centerY: activePage.dimensions.height / 2,
+                  })
+                );
+                setActiveToolSheet('none');
+              }}
+            />
+          </SafeAreaView>
+        </Modal>
+
+        {/* Layer management panel */}
+        <LayerPanel
+          visible={activeToolSheet === 'layers'}
+          objects={activePage.objects}
+          selectedObjectId={selectedObjectId}
+          assetsById={assetsById}
+          onClose={() => setActiveToolSheet('none')}
+          onSelectObject={selectObject}
+          onReorder={reorderObjects}
+          onToggleLock={toggleLockObject}
+          onRename={renameObject}
+          onBringToFront={bringToFront}
+          onSendToBack={sendToBack}
+          onDelete={deleteObject}
+        />
+
+        {/* Decorative elements sheet */}
+        <Modal
+          visible={activeToolSheet === 'decorative'}
+          transparent
+          animationType="slide"
+          onRequestClose={() => setActiveToolSheet('none')}
+        >
+          <Pressable
+            style={styles.modalBackdrop}
+            onPress={() => setActiveToolSheet('none')}
+          >
+            <Pressable style={styles.sheetCard} onPress={() => { }}>
+              <Text style={styles.sheetTitle}>Decorative Scrapbook Elements</Text>
+              <View style={styles.decorGrid}>
+                {DECORATIVE_PRESETS.map((preset) => (
+                  <Pressable
+                    key={preset.id}
+                    onPress={() => {
+                      addObject(
+                        createDecorativeObject(
+                          activePage.objects.length + 1,
+                          preset.id
+                        )
+                      );
+                      setActiveToolSheet('none');
+                    }}
+                    style={styles.decorCard}
+                  >
+                    <View
+                      style={[
+                        styles.decorSwatch,
+                        { backgroundColor: preset.primaryColor },
+                      ]}
+                    />
+                    <Text style={styles.decorName}>{preset.name}</Text>
+                  </Pressable>
+                ))}
+              </View>
+            </Pressable>
+          </Pressable>
+        </Modal>
+
+        {/* Paper background & template sheet */}
+        <Modal
+          visible={activeToolSheet === 'paper'}
+          transparent
+          animationType="slide"
+          onRequestClose={() => setActiveToolSheet('none')}
+        >
+          <Pressable
+            style={styles.modalBackdrop}
+            onPress={() => setActiveToolSheet('none')}
+          >
+            <Pressable style={styles.sheetCard} onPress={() => { }}>
+              <Text style={styles.sheetTitle}>Paper Background</Text>
+              <ScrollView horizontal showsHorizontalScrollIndicator={false}>
+                <View style={styles.paperList}>
+                  {PAPER_BACKGROUNDS.map((paper) => {
+                    const selected =
+                      activePage.background.backgroundId === paper.backgroundId;
                     return (
                       <Pressable
-                        key={hex}
-                        onPress={() => setDraftNoteColor(hex)}
-                        style={[
-                          styles.colorDot,
-                          { backgroundColor: hex },
-                          selected && styles.colorDotSelected,
-                        ]}
-                      />
+                        key={paper.backgroundId}
+                        onPress={() => {
+                          updateBackground(paper);
+                          setActiveToolSheet('none');
+                        }}
+                        style={[styles.paperItem, selected && styles.paperItemActive]}
+                      >
+                        <View
+                          style={[
+                            styles.paperPreview,
+                            { backgroundColor: paper.color },
+                          ]}
+                        />
+                        <Text style={styles.paperName}>{paper.label}</Text>
+                      </Pressable>
                     );
                   })}
                 </View>
-              </>
-            ) : null}
+              </ScrollView>
+
+              <Text style={[styles.sheetTitle, { marginTop: 18 }]}>
+                Apply Starter Template
+              </Text>
+              <View style={styles.templatePills}>
+                {PAGE_TEMPLATES.map((tpl) => (
+                  <Pressable
+                    key={tpl.id}
+                    onPress={() => {
+                      applyTemplate(tpl.id);
+                      setActiveToolSheet('none');
+                    }}
+                    style={styles.tplChip}
+                  >
+                    <Text style={styles.tplChipText}>{tpl.name}</Text>
+                  </Pressable>
+                ))}
+              </View>
+            </Pressable>
+          </Pressable>
+        </Modal>
+
+        {/* Sticky Note / Banner composer modal */}
+        <Modal
+          visible={textModalOpen}
+          transparent
+          animationType="slide"
+          onRequestClose={() => setTextModalOpen(false)}
+        >
+          <View style={styles.modalBackdrop}>
+            <View style={styles.sheetCard}>
+              <View style={styles.composerHeader}>
+                <Pressable onPress={() => setTextModalOpen(false)}>
+                  <Text style={styles.cancelText}>Cancel</Text>
+                </Pressable>
+                <Text style={styles.sheetTitle}>
+                  {composerMode === 'sticky_note' ? 'Sticky Note' : 'Banner Label'}
+                </Text>
+                <Pressable onPress={handleConfirmTextComposer}>
+                  <Text style={styles.doneText}>Done</Text>
+                </Pressable>
+              </View>
+
+              <TextInput
+                value={draftText}
+                onChangeText={setDraftText}
+                multiline={composerMode !== 'banner'}
+                autoFocus
+                placeholder="Write your thoughts..."
+                placeholderTextColor={DIARY_THEME.inkMuted}
+                style={[
+                  styles.composerInput,
+                  composerMode === 'sticky_note' && {
+                    backgroundColor: draftNoteColor,
+                  },
+                  { color: composerMode === 'banner' ? DIARY_THEME.inkPrimary : draftColor },
+                ]}
+              />
+
+              {composerMode !== 'banner' ? (
+                <>
+                  <Text style={styles.pickerLabel}>Typography</Text>
+                  <ScrollView horizontal showsHorizontalScrollIndicator={false}>
+                    <View style={styles.optionRow}>
+                      {TEXT_FONT_OPTIONS.map((font) => {
+                        const active = draftFontId === font.id;
+                        return (
+                          <Pressable
+                            key={font.id}
+                            onPress={() => setDraftFontId(font.id)}
+                            style={[styles.fontChip, active && styles.fontChipActive]}
+                          >
+                            <Text
+                              style={[
+                                styles.fontChipText,
+                                active && styles.fontChipTextActive,
+                              ]}
+                            >
+                              {font.label}
+                            </Text>
+                          </Pressable>
+                        );
+                      })}
+                    </View>
+                  </ScrollView>
+
+                  <Text style={styles.pickerLabel}>Note Color</Text>
+                  <View style={styles.colorDots}>
+                    {STICKY_NOTE_COLORS.map((hex) => {
+                      const selected = draftNoteColor === hex;
+                      return (
+                        <Pressable
+                          key={hex}
+                          onPress={() => setDraftNoteColor(hex)}
+                          style={[
+                            styles.colorDot,
+                            { backgroundColor: hex },
+                            selected && styles.colorDotSelected,
+                          ]}
+                        />
+                      );
+                    })}
+                  </View>
+                </>
+              ) : null}
+            </View>
           </View>
-        </View>
-      </Modal>
+        </Modal>
       </View>
     </SafeAreaView>
   );

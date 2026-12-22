@@ -94,138 +94,138 @@ export function TextFormattingToolbar({
           >
             {subPicker === 'font'
               ? TEXT_FONT_OPTIONS.map((font) => {
-                  const active = content.fontId === font.id;
-                  return (
-                    <Pressable
-                      key={font.id}
-                      onPressIn={preventFocusLoss}
-                      onPress={() => applyFormat({ fontId: font.id })}
-                      accessibilityRole="button"
-                      accessibilityState={{ selected: active }}
-                      accessibilityLabel={`Font ${font.label}`}
-                      style={[styles.subChip, active && styles.subChipActive]}
+                const active = content.fontId === font.id;
+                return (
+                  <Pressable
+                    key={font.id}
+                    onPressIn={preventFocusLoss}
+                    onPress={() => applyFormat({ fontId: font.id })}
+                    accessibilityRole="button"
+                    accessibilityState={{ selected: active }}
+                    accessibilityLabel={`Font ${font.label}`}
+                    style={[styles.subChip, active && styles.subChipActive]}
+                  >
+                    <Text
+                      style={[
+                        styles.subChipText,
+                        active && styles.subChipTextActive,
+                      ]}
                     >
-                      <Text
-                        style={[
-                          styles.subChipText,
-                          active && styles.subChipTextActive,
-                        ]}
-                      >
-                        {font.label}
-                      </Text>
-                    </Pressable>
-                  );
-                })
+                      {font.label}
+                    </Text>
+                  </Pressable>
+                );
+              })
               : null}
 
             {subPicker === 'size'
               ? TEXT_FONT_SIZES.map((sz) => {
-                  const active = Math.round(content.fontSize) === sz;
-                  return (
-                    <Pressable
-                      key={sz}
-                      onPressIn={preventFocusLoss}
-                      onPress={() => applyFormat({ fontSize: sz })}
-                      accessibilityRole="button"
-                      accessibilityState={{ selected: active }}
-                      accessibilityLabel={`Font size ${sz}`}
-                      style={[styles.sizeChip, active && styles.subChipActive]}
+                const active = Math.round(content.fontSize) === sz;
+                return (
+                  <Pressable
+                    key={sz}
+                    onPressIn={preventFocusLoss}
+                    onPress={() => applyFormat({ fontSize: sz })}
+                    accessibilityRole="button"
+                    accessibilityState={{ selected: active }}
+                    accessibilityLabel={`Font size ${sz}`}
+                    style={[styles.sizeChip, active && styles.subChipActive]}
+                  >
+                    <Text
+                      style={[
+                        styles.subChipText,
+                        active && styles.subChipTextActive,
+                      ]}
                     >
-                      <Text
-                        style={[
-                          styles.subChipText,
-                          active && styles.subChipTextActive,
-                        ]}
-                      >
-                        {sz}
-                      </Text>
-                    </Pressable>
-                  );
-                })
+                      {sz}
+                    </Text>
+                  </Pressable>
+                );
+              })
               : null}
 
             {subPicker === 'color'
               ? INK_COLOR_PALETTE.map((hex) => {
-                  const active = content.color === hex;
-                  return (
-                    <Pressable
-                      key={hex}
-                      onPressIn={preventFocusLoss}
-                      onPress={() => applyFormat({ color: hex })}
-                      accessibilityRole="button"
-                      accessibilityState={{ selected: active }}
-                      accessibilityLabel={`Text color ${hex}`}
-                      style={[
-                        styles.swatchCircle,
-                        { backgroundColor: hex },
-                        active && styles.swatchActive,
-                      ]}
-                    />
-                  );
-                })
+                const active = content.color === hex;
+                return (
+                  <Pressable
+                    key={hex}
+                    onPressIn={preventFocusLoss}
+                    onPress={() => applyFormat({ color: hex })}
+                    accessibilityRole="button"
+                    accessibilityState={{ selected: active }}
+                    accessibilityLabel={`Text color ${hex}`}
+                    style={[
+                      styles.swatchCircle,
+                      { backgroundColor: hex },
+                      active && styles.swatchActive,
+                    ]}
+                  />
+                );
+              })
               : null}
 
             {subPicker === 'highlight'
               ? TEXT_HIGHLIGHT_PALETTE.map((hex, idx) => {
-                  const active = content.highlightColor === hex;
-                  return (
-                    <Pressable
-                      key={hex ?? `none-${idx}`}
-                      onPressIn={preventFocusLoss}
-                      onPress={() => applyFormat({ highlightColor: hex })}
-                      accessibilityRole="button"
-                      accessibilityState={{ selected: active }}
-                      accessibilityLabel={
-                        hex ? `Highlight color ${hex}` : 'Remove highlight'
-                      }
-                      style={[
-                        styles.swatchCircle,
-                        {
-                          backgroundColor: hex ?? '#FFFFFF',
-                        },
-                        active && styles.swatchActive,
-                      ]}
-                    >
-                      {!hex ? (
-                        <Ionicons
-                          name="ban-outline"
-                          size={15}
-                          color={DIARY_THEME.inkMuted}
-                        />
-                      ) : null}
-                    </Pressable>
-                  );
-                })
+                const active = content.highlightColor === hex;
+                return (
+                  <Pressable
+                    key={hex ?? `none-${idx}`}
+                    onPressIn={preventFocusLoss}
+                    onPress={() => applyFormat({ highlightColor: hex })}
+                    accessibilityRole="button"
+                    accessibilityState={{ selected: active }}
+                    accessibilityLabel={
+                      hex ? `Highlight color ${hex}` : 'Remove highlight'
+                    }
+                    style={[
+                      styles.swatchCircle,
+                      {
+                        backgroundColor: hex ?? '#FFFFFF',
+                      },
+                      active && styles.swatchActive,
+                    ]}
+                  >
+                    {!hex ? (
+                      <Ionicons
+                        name="ban-outline"
+                        size={15}
+                        color={DIARY_THEME.inkMuted}
+                      />
+                    ) : null}
+                  </Pressable>
+                );
+              })
               : null}
 
             {subPicker === 'spacing'
               ? LINE_HEIGHT_STEPS.map((step) => {
-                  const active =
-                    Math.abs((content.lineHeightMultiplier ?? 1.28) - step.value) <
-                    0.05;
-                  return (
-                    <Pressable
-                      key={step.label}
-                      onPressIn={preventFocusLoss}
-                      onPress={() =>
-                        applyFormat({ lineHeightMultiplier: step.value })
-                      }
-                      accessibilityRole="button"
-                      accessibilityState={{ selected: active }}
-                      accessibilityLabel={`Line spacing ${step.label}`}
-                      style={[styles.subChip, active && styles.subChipActive]}
+                const active =
+                  Math.abs((content.lineHeightMultiplier ?? 1.28) - step.value) <
+                  0.05;
+                return (
+                  <Pressable
+                    key={step.label}
+                    onPressIn={preventFocusLoss}
+                    onPress={() =>
+                      applyFormat({ lineHeightMultiplier: step.value })
+                    }
+                    accessibilityRole="button"
+                    accessibilityState={{ selected: active }}
+                    accessibilityLabel={`Line spacing ${step.label}`}
+                    style={[styles.subChip, active && styles.subChipActive]}
+                  >
+                    <Text
+                      style={[
+                        styles.subChipText,
+                        active && styles.subChipTextActive,
+                      ]}
                     >
-                      <Text
-                        style={[
-                          styles.subChipText,
-                          active && styles.subChipTextActive,
-                        ]}
-                      >
-                        {step.label}
-                      </Text>
-                    </Pressable>
-                  );
-                })
+                      {step.label}
+                    </Text>
+                  </Pressable>
+                );
+              })
               : null}
           </ScrollView>
         </View>
@@ -389,7 +389,7 @@ export function TextFormattingToolbar({
             style={[
               styles.toolBtn,
               (Boolean(content.highlightColor) || subPicker === 'highlight') &&
-                styles.toolBtnActive,
+              styles.toolBtnActive,
             ]}
           >
             <View
