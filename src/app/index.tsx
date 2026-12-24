@@ -1,10 +1,12 @@
 import { Ionicons } from '@expo/vector-icons';
 import { Href, Redirect, router, useFocusEffect } from 'expo-router';
-import React, { useCallback, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
+  AppState,
   FlatList,
   Image,
+  Modal,
   Pressable,
   StyleSheet,
   Text,
@@ -16,6 +18,10 @@ import {
   SafeAreaView,
   useSafeAreaInsets,
 } from 'react-native-safe-area-context';
+import { JoinJournalCard } from '@/collaboration/JoinJournalCard';
+import { NotificationBell } from '@/collaboration/NotificationBell';
+import { useJournalInvitations } from '@/hooks/useJournalInvitations';
+import { useJournalNotifications } from '@/hooks/useJournalNotifications';
 import { useJournals } from '@/hooks/useJournals';
 import { Journal } from '@/document/types';
 import { CategoryTabs } from '@/library/CategoryTabs';
@@ -28,7 +34,9 @@ import {
   buildFriendCategoryTabs,
   filterJournals,
   getAccessibleJournals,
+  HomeJournalScope,
 } from '@/library/journalFilters';
+import { subscribeJournalLibraryRealtime } from '@/services/realtimeService';
 import { useAuthStore } from '@/store/useAuthStore';
 import { useLibraryStore } from '@/store/useLibraryStore';
 import { DIARY_THEME } from '@/theme/diaryTheme';
@@ -37,6 +45,12 @@ type GridCellItem =
   | { kind: 'new_journal'; key: string }
   | { kind: 'journal'; key: string; journal: Journal }
   | { kind: 'spacer'; key: string };
+
+const SCOPE_TABS: { id: HomeJournalScope; label: string }[] = [
+  { id: 'all', label: 'All' },
+  { id: 'my', label: 'My Journals' },
+  { id: 'shared', label: 'Shared With Me' },
+];
 
 export default function HomeLibraryScreen() {
   const { width: windowWidth } = useWindowDimensions();
@@ -70,19 +84,51 @@ export default function HomeLibraryScreen() {
     (state) => state.leaveSharedJournal
   );
 
+  const notifHook = useJournalNotifications(authUser?.id);
+  const invHook = useJournalInvitations(authUser?.id, {
+    onAccepted: () => {
+      void loadLibrary();
+    },
+  });
+  const refreshNotifs = notifHook.refresh;
+  const refreshInvs = invHook.refresh;
+
   const [activeNavTab, setActiveNavTab] = useState<HomeNavTab>('journals');
+  const [scope, setScope] = useState<HomeJournalScope>('all');
   const [selectedCategoryId, setSelectedCategoryId] = useState<string>('all');
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [actionJournal, setActionJournal] = useState<Journal | null>(null);
+  const [createMenuOpen, setCreateMenuOpen] = useState(false);
 
   useFocusEffect(
     useCallback(() => {
       if (authUser) {
         void loadLibrary();
+        void refreshNotifs();
+        void refreshInvs();
       }
-    }, [authUser, loadLibrary])
+    }, [authUser, loadLibrary, refreshInvs, refreshNotifs])
   );
+
+  useEffect(() => {
+    if (!authUser?.id) return;
+    const unsub = subscribeJournalLibraryRealtime({
+      userId: authUser.id,
+      onSyncNeeded: () => {
+        void loadLibrary();
+      },
+    });
+    const appStateSub = AppState.addEventListener('change', (state) => {
+      if (state === 'active') {
+        void loadLibrary();
+      }
+    });
+    return () => {
+      unsub();
+      appStateSub.remove();
+    };
+  }, [authUser?.id, loadLibrary]);
 
   // Responsive grid columns: 2 mobile, 3 tablet, 4 desktop
   const numColumns = windowWidth >= 1024 ? 4 : windowWidth >= 680 ? 3 : 2;
@@ -108,10 +154,11 @@ export default function HomeLibraryScreen() {
       filterJournals({
         journals,
         currentUserId: userProfile.id,
-        selectedTabId: effectiveTabId,
+        selectedTabId: scope === 'my' ? 'all' : effectiveTabId,
         searchQuery,
+        scope,
       }),
-    [effectiveTabId, journals, searchQuery, userProfile.id]
+    [effectiveTabId, journals, scope, searchQuery, userProfile.id]
   );
 
   const sharedWithMeCount = useMemo(
@@ -119,21 +166,35 @@ export default function HomeLibraryScreen() {
     [accessibleJournals]
   );
 
+  const badgeCount = Math.max(notifHook.unreadCount, invHook.pendingInboxCount);
+
   const handleOpenJournal = useCallback((journal: Journal) => {
     router.push(`/journal/${journal.id}`);
   }, []);
 
-  const handleCreateNew = useCallback(() => {
+  const handleCreatePersonal = useCallback(() => {
+    setCreateMenuOpen(false);
     router.push('/journal/create');
   }, []);
 
+  const handleCreateShared = useCallback(() => {
+    setCreateMenuOpen(false);
+    router.push({
+      pathname: '/journal/create',
+      params: { visibility: 'shared' },
+    });
+  }, []);
+
   const gridItems: GridCellItem[] = useMemo(() => {
-    if (filteredJournals.length === 0 && (effectiveTabId !== 'all' || searchQuery.trim())) {
+    if (
+      filteredJournals.length === 0 &&
+      (effectiveTabId !== 'all' || searchQuery.trim() || scope === 'shared')
+    ) {
       return [];
     }
 
     const cells: GridCellItem[] = [];
-    if (effectiveTabId === 'all' && !searchQuery.trim()) {
+    if (scope !== 'shared' && effectiveTabId === 'all' && !searchQuery.trim()) {
       cells.push({ kind: 'new_journal', key: '__new_journal__' });
     }
     for (const journal of filteredJournals) {
@@ -148,7 +209,7 @@ export default function HomeLibraryScreen() {
       }
     }
     return cells;
-  }, [effectiveTabId, filteredJournals, numColumns, searchQuery]);
+  }, [effectiveTabId, filteredJournals, numColumns, scope, searchQuery]);
 
   const bottomNavReserve = 66 + Math.max(8, insets.bottom);
 
@@ -186,57 +247,67 @@ export default function HomeLibraryScreen() {
       );
     }
 
-    // Whole library empty state
-    if (accessibleJournals.length === 0) {
-      return (
-        <View style={styles.emptyStateBox}>
-          <View style={styles.emptyPreviewWrap}>
-            <NewJournalCard onPress={handleCreateNew} />
-          </View>
-          <Text style={styles.emptyTitle}>Your journal journey starts here.</Text>
-          <Text style={styles.emptySubtitle}>
-            Keep memories, scrapbooks, stickers, and handwritten notes together in one
-            quiet place.
-          </Text>
-          <Pressable
-            onPress={handleCreateNew}
-            style={({ pressed }) => [
-              styles.emptyPrimaryBtn,
-              pressed && styles.pressed,
-            ]}
-          >
-            <Ionicons name="add" size={18} color="#FFFFFF" />
-            <Text style={styles.emptyPrimaryBtnText}>New Journal</Text>
-          </Pressable>
-        </View>
-      );
-    }
-
-    // Empty search or selected friend state
     if (filteredJournals.length === 0) {
       const isSearchEmpty = searchQuery.trim().length > 0;
-      return (
-        <View style={styles.emptyStateBox}>
-          <Ionicons
-            name={isSearchEmpty ? 'search-outline' : 'people-outline'}
-            size={36}
-            color="#B58E76"
-          />
-          <Text style={styles.emptyTitle}>
-            {isSearchEmpty
-              ? 'No journals found.'
-              : 'No journals shared by this person yet.'}
-          </Text>
-          {isSearchEmpty ? (
+      if (isSearchEmpty) {
+        return (
+          <View style={styles.emptyStateBox}>
+            <Ionicons name="search-outline" size={36} color="#B58E76" />
+            <Text style={styles.emptyTitle}>No journals found.</Text>
             <Pressable
               onPress={() => setSearchQuery('')}
               style={styles.emptySecondaryBtn}
             >
               <Text style={styles.emptySecondaryBtnText}>Clear Search</Text>
             </Pressable>
-          ) : null}
-        </View>
-      );
+          </View>
+        );
+      }
+
+      if (scope === 'shared') {
+        return (
+          <View style={styles.emptyStateBox}>
+            <Ionicons name="people-outline" size={38} color="#B58E76" />
+            <Text style={styles.emptyTitle}>Shared With Me</Text>
+            <Text style={styles.emptySubtitle}>
+              Your shared memories start here. Join a journal using an invitation code.
+            </Text>
+            <Pressable
+              onPress={() => router.push('/journal/join')}
+              style={styles.emptyPrimaryBtn}
+            >
+              <Ionicons name="key-outline" size={16} color="#FFFFFF" />
+              <Text style={styles.emptyPrimaryBtnText}>Join a Journal</Text>
+            </Pressable>
+          </View>
+        );
+      }
+
+      if (scope === 'my' || accessibleJournals.length === 0) {
+        return (
+          <View style={styles.emptyStateBox}>
+            <View style={styles.emptyPreviewWrap}>
+              <NewJournalCard onPress={handleCreatePersonal} />
+            </View>
+            <Text style={styles.emptyTitle}>
+              Your personal journals will appear here.
+            </Text>
+            <Text style={styles.emptySubtitle}>
+              Keep memories, scrapbooks, stickers, and handwritten notes together in one quiet place.
+            </Text>
+            <Pressable
+              onPress={() => setCreateMenuOpen(true)}
+              style={({ pressed }) => [
+                styles.emptyPrimaryBtn,
+                pressed && styles.pressed,
+              ]}
+            >
+              <Ionicons name="add" size={18} color="#FFFFFF" />
+              <Text style={styles.emptyPrimaryBtnText}>New Journal</Text>
+            </Pressable>
+          </View>
+        );
+      }
     }
 
     return (
@@ -246,9 +317,14 @@ export default function HomeLibraryScreen() {
         keyExtractor={(item) => item.key}
         numColumns={numColumns}
         showsVerticalScrollIndicator={false}
+        ListHeaderComponent={
+          <View style={styles.joinHeaderWrap}>
+            <JoinJournalCard onPress={() => router.push('/journal/join')} />
+          </View>
+        }
         contentContainerStyle={[
           styles.gridContent,
-          { paddingBottom: 108 },
+          { paddingBottom: 112 },
         ]}
         columnWrapperStyle={styles.gridRow}
         renderItem={({ item }) => {
@@ -258,7 +334,7 @@ export default function HomeLibraryScreen() {
           if (item.kind === 'new_journal') {
             return (
               <View style={styles.gridCell}>
-                <NewJournalCard onPress={handleCreateNew} />
+                <NewJournalCard onPress={() => setCreateMenuOpen(true)} />
               </View>
             );
           }
@@ -279,7 +355,7 @@ export default function HomeLibraryScreen() {
   return (
     <SafeAreaView style={styles.safeArea} edges={['top']}>
       <View style={[styles.responsiveShell, { maxWidth: maxContentWidth }]}>
-        {/* Minimal Home Header */}
+        {/* Header: Everpage branding, Search, Notifications bell, Profile/Settings */}
         <View style={styles.header}>
           <View style={styles.brandRow}>
             <View style={styles.logoMark}>
@@ -291,11 +367,7 @@ export default function HomeLibraryScreen() {
             </View>
             <View>
               <Text style={styles.headerTitle}>
-                {activeNavTab === 'shared'
-                  ? 'Shared Journals'
-                  : activeNavTab === 'settings'
-                    ? 'Settings'
-                    : 'My Journals'}
+                {activeNavTab === 'shared' ? 'Shared Journals' : 'Everpage'}
               </Text>
             </View>
           </View>
@@ -327,6 +399,11 @@ export default function HomeLibraryScreen() {
               </Pressable>
             ) : null}
 
+            <NotificationBell
+              unreadCount={badgeCount}
+              onPress={() => router.push('/notifications' as Href)}
+            />
+
             <Pressable
               onPress={() => router.push('/settings')}
               accessibilityRole="button"
@@ -354,7 +431,7 @@ export default function HomeLibraryScreen() {
           </View>
         </View>
 
-        {/* Expandable Journal Search Bar */}
+        {/* Expandable Search Bar */}
         {activeNavTab === 'journals' && searchOpen ? (
           <View style={styles.searchBarWrap}>
             <Ionicons name="search-outline" size={17} color="#8A7E74" />
@@ -375,8 +452,41 @@ export default function HomeLibraryScreen() {
           </View>
         ) : null}
 
-        {/* Dynamic All + Friend Category Tabs */}
+        {/* Main Scope Tabs: All / My Journals / Shared With Me */}
         {activeNavTab === 'journals' ? (
+          <View style={styles.scopeBar}>
+            {SCOPE_TABS.map((tab) => {
+              const active = scope === tab.id;
+              return (
+                <Pressable
+                  key={tab.id}
+                  onPress={() => {
+                    setScope(tab.id);
+                    if (tab.id === 'my') setSelectedCategoryId('all');
+                  }}
+                  style={[styles.scopeTab, active && styles.scopeTabActive]}
+                >
+                  <Text
+                    style={[
+                      styles.scopeTabText,
+                      active && styles.scopeTabTextActive,
+                    ]}
+                  >
+                    {tab.label}
+                    {tab.id === 'shared' && sharedWithMeCount > 0
+                      ? ` (${sharedWithMeCount})`
+                      : ''}
+                  </Text>
+                </Pressable>
+              );
+            })}
+          </View>
+        ) : null}
+
+        {/* Friend-based Filter Pills (preserved when shared friends exist) */}
+        {activeNavTab === 'journals' &&
+        scope !== 'my' &&
+        categoryTabs.length > 1 ? (
           <CategoryTabs
             tabs={categoryTabs}
             activeTabId={effectiveTabId}
@@ -401,7 +511,7 @@ export default function HomeLibraryScreen() {
       {/* Floating Circular New Journal Button */}
       {activeNavTab === 'journals' ? (
         <Pressable
-          onPress={handleCreateNew}
+          onPress={() => setCreateMenuOpen(true)}
           accessibilityRole="button"
           accessibilityLabel="Create new journal"
           style={({ pressed }) => [
@@ -425,8 +535,78 @@ export default function HomeLibraryScreen() {
             setActiveNavTab(tab);
           }
         }}
-        onPressCreate={handleCreateNew}
+        onPressCreate={() => setCreateMenuOpen(true)}
       />
+
+      {/* Create Personal / Shared Choice Sheet */}
+      <Modal
+        visible={createMenuOpen}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setCreateMenuOpen(false)}
+      >
+        <Pressable
+          style={styles.modalBackdrop}
+          onPress={() => setCreateMenuOpen(false)}
+        >
+          <Pressable
+            style={styles.createSheet}
+            onPress={(e) => e.stopPropagation()}
+          >
+            <Text style={styles.createSheetTitle}>Create a Journal</Text>
+            <Pressable
+              style={styles.createOption}
+              onPress={handleCreatePersonal}
+            >
+              <View style={styles.createIconCircle}>
+                <Ionicons name="book-outline" size={20} color="#C26D53" />
+              </View>
+              <View style={{ flex: 1 }}>
+                <Text style={styles.createOptionTitle}>Personal Journal</Text>
+                <Text style={styles.createOptionSub}>
+                  Private notebook just for you
+                </Text>
+              </View>
+              <Ionicons name="chevron-forward" size={18} color="#B58E76" />
+            </Pressable>
+
+            <Pressable
+              style={styles.createOption}
+              onPress={handleCreateShared}
+            >
+              <View style={[styles.createIconCircle, { backgroundColor: '#FADCE7' }]}>
+                <Ionicons name="people-outline" size={20} color="#A64B6B" />
+              </View>
+              <View style={{ flex: 1 }}>
+                <Text style={styles.createOptionTitle}>Shared Journal</Text>
+                <Text style={styles.createOptionSub}>
+                  Generates a 6-character code to collaborate
+                </Text>
+              </View>
+              <Ionicons name="chevron-forward" size={18} color="#B58E76" />
+            </Pressable>
+
+            <Pressable
+              style={styles.createOption}
+              onPress={() => {
+                setCreateMenuOpen(false);
+                router.push('/journal/join');
+              }}
+            >
+              <View style={[styles.createIconCircle, { backgroundColor: '#ECEEEB' }]}>
+                <Ionicons name="key-outline" size={20} color="#5B6E59" />
+              </View>
+              <View style={{ flex: 1 }}>
+                <Text style={styles.createOptionTitle}>Join with Code</Text>
+                <Text style={styles.createOptionSub}>
+                  Enter a friend&apos;s 6-character invitation code
+                </Text>
+              </View>
+              <Ionicons name="chevron-forward" size={18} color="#B58E76" />
+            </Pressable>
+          </Pressable>
+        </Pressable>
+      </Modal>
 
       {/* Role-Aware Journal Card Actions Sheet */}
       <JournalActionSheet
@@ -440,6 +620,9 @@ export default function HomeLibraryScreen() {
             pathname: '/journal/create',
             params: { journalId: journal.id },
           })
+        }
+        onOpenSharing={(journal) =>
+          router.push(`/journal/share?journalId=${journal.id}`)
         }
         onSaveCollaborators={updateJournalCollaborators}
         onInviteByEmail={shareJournalWithEmail}
@@ -501,7 +684,7 @@ const styles = StyleSheet.create({
   headerActions: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 10,
+    gap: 8,
   },
   headerIconBtn: {
     width: 36,
@@ -556,9 +739,39 @@ const styles = StyleSheet.create({
     fontSize: 14,
     color: DIARY_THEME.inkPrimary,
   },
+  scopeBar: {
+    flexDirection: 'row',
+    paddingHorizontal: 18,
+    gap: 8,
+    paddingBottom: 6,
+  },
+  scopeTab: {
+    paddingHorizontal: 13,
+    paddingVertical: 7,
+    borderRadius: 999,
+    backgroundColor: '#EFEBE5',
+    borderWidth: 1,
+    borderColor: '#E6DFD6',
+  },
+  scopeTabActive: {
+    backgroundColor: '#C26D53',
+    borderColor: '#C26D53',
+  },
+  scopeTabText: {
+    fontSize: 12.5,
+    fontWeight: '700',
+    color: '#736559',
+  },
+  scopeTabTextActive: {
+    color: '#FFFFFF',
+  },
+  joinHeaderWrap: {
+    marginHorizontal: -18,
+    marginBottom: 12,
+  },
   contentArea: {
     flex: 1,
-    paddingTop: 6,
+    paddingTop: 4,
   },
   centered: {
     flex: 1,
@@ -611,7 +824,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
-    backgroundColor: '#B58E76',
+    backgroundColor: '#C26D53',
     paddingHorizontal: 20,
     paddingVertical: 12,
     borderRadius: 999,
@@ -653,6 +866,54 @@ const styles = StyleSheet.create({
     shadowOffset: { width: 0, height: 5 },
     elevation: 6,
     zIndex: 40,
+  },
+  modalBackdrop: {
+    flex: 1,
+    backgroundColor: 'rgba(38, 28, 20, 0.42)',
+    justifyContent: 'flex-end',
+  },
+  createSheet: {
+    backgroundColor: '#FFFDF9',
+    borderTopLeftRadius: 24,
+    borderTopRightRadius: 24,
+    paddingHorizontal: 18,
+    paddingTop: 18,
+    paddingBottom: 30,
+    gap: 10,
+  },
+  createSheetTitle: {
+    fontSize: 17,
+    fontWeight: '800',
+    color: DIARY_THEME.inkPrimary,
+    marginBottom: 4,
+  },
+  createOption: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    padding: 12,
+    borderRadius: 16,
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: '#EDE2D6',
+  },
+  createIconCircle: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    backgroundColor: '#FCEEE6',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  createOptionTitle: {
+    fontSize: 14.5,
+    fontWeight: '700',
+    color: DIARY_THEME.inkPrimary,
+  },
+  createOptionSub: {
+    fontSize: 12,
+    color: DIARY_THEME.inkMuted,
+    marginTop: 2,
   },
   pressed: {
     opacity: 0.85,

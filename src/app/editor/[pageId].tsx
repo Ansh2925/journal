@@ -86,6 +86,7 @@ import { StickerBrowser } from '@/editor/StickerBrowser';
 import { TextFormattingToolbar } from '@/editor/TextFormattingToolbar';
 import { useJournalEditorSync } from '@/hooks/useJournalEditorSync';
 import { useKeyboardInset } from '@/hooks/useKeyboardInset';
+import { subscribeCollaborationRealtime } from '@/services/realtimeService';
 import { buildPhotoStoragePath } from '@/storage/assetManager';
 import { useEditorStore } from '@/store/useEditorStore';
 import { useLibraryStore } from '@/store/useLibraryStore';
@@ -160,6 +161,7 @@ export default function JournalPageEditorScreen() {
   const loadJournalPages = useLibraryStore((state) => state.loadJournalPages);
 
   // Drawing & zoom state
+  const refreshJournal = useLibraryStore((state) => state.refreshJournal);
   const currentUserId = userProfile.id || 'local-user';
   const parentJournal = useMemo(
     () =>
@@ -168,11 +170,84 @@ export default function JournalPageEditorScreen() {
         : undefined,
     [activePage, journals]
   );
-  const allowEditOtherUsersDrawings =
-    parentJournal?.sharingPermissions?.allowEditOthers ?? true;
+  const isJournalOwnerRole =
+    !parentJournal ||
+    !parentJournal.isSharedWithMe ||
+    parentJournal.ownerId === currentUserId ||
+    parentJournal.currentUserRole === 'owner';
+  const isViewerRole = Boolean(
+    parentJournal &&
+      !isJournalOwnerRole &&
+      (parentJournal.currentUserRole === 'viewer' ||
+        parentJournal.permissions?.canEdit === false)
+  );
+  const canEditOthers =
+    isJournalOwnerRole ||
+    Boolean(parentJournal?.currentUserPermissions?.canEditOthers);
+  const canDeleteOthers =
+    isJournalOwnerRole ||
+    Boolean(parentJournal?.currentUserPermissions?.canDeleteOthers);
+  const allowEditOtherUsersDrawings = canEditOthers;
+
+  const getObjectCreatorId = useCallback((obj: PageObject): string | undefined => {
+    if (obj.creatorId) return obj.creatorId;
+    if (obj.objectType === 'drawing') return obj.content.userId;
+    if (obj.objectType === 'sticker') return obj.content.creatorId;
+    return undefined;
+  }, []);
+
+  const canModifyObject = useCallback(
+    (obj: PageObject): boolean => {
+      if (isViewerRole) return false;
+      if (isJournalOwnerRole) return true;
+      const creatorId = getObjectCreatorId(obj);
+      return !creatorId || creatorId === currentUserId || canEditOthers;
+    },
+    [canEditOthers, currentUserId, getObjectCreatorId, isJournalOwnerRole, isViewerRole]
+  );
+
+  const canDeleteObject = useCallback(
+    (obj: PageObject): boolean => {
+      if (isViewerRole) return false;
+      if (isJournalOwnerRole) return true;
+      const creatorId = getObjectCreatorId(obj);
+      return !creatorId || creatorId === currentUserId || canDeleteOthers;
+    },
+    [canDeleteOthers, currentUserId, getObjectCreatorId, isJournalOwnerRole, isViewerRole]
+  );
+
+  const addOwnedObject = useCallback(
+    (obj: PageObject) => {
+      if (isViewerRole) return;
+      addObject({ ...obj, creatorId: currentUserId });
+    },
+    [addObject, currentUserId, isViewerRole]
+  );
 
   useJournalEditorSync(pageId, currentUserId);
   const [isDrawingMode, setIsDrawingMode] = useState(false);
+
+  // Sync membership/role changes live and kick removed members gracefully
+  useEffect(() => {
+    const jId = activePage?.journalId;
+    if (!jId) return;
+    return subscribeCollaborationRealtime({
+      userId: currentUserId,
+      journalId: jId,
+      onMembershipChange: () => {
+        void refreshJournal(jId).then((refreshed) => {
+          if (!refreshed) {
+            Alert.alert('Access Changed', 'You no longer have access to this journal.');
+            router.replace('/');
+          } else if (refreshed.currentUserRole === 'viewer' || refreshed.permissions?.canEdit === false) {
+            finishEditingText({ preserveSelection: false });
+            selectObject(null);
+            setIsDrawingMode(false);
+          }
+        });
+      },
+    });
+  }, [activePage?.journalId, currentUserId, finishEditingText, refreshJournal, selectObject]);
   const [drawTool, setDrawTool] = useState<DrawingToolType>('ballpoint');
   const [isEraserActive, setIsEraserActive] = useState(false);
   const [eraserMode, setEraserMode] = useState<EraserMode>('stroke');
@@ -756,7 +831,7 @@ export default function JournalPageEditorScreen() {
   }, []);
 
   function handleAddNewText() {
-    if (!activePage) return;
+    if (!activePage || isViewerRole) return;
     setIsDrawingMode(false);
     setActiveToolSheet('none');
     const created = createTextObject(activePage.objects.length + 1, {
@@ -768,7 +843,7 @@ export default function JournalPageEditorScreen() {
           ? '#FBF6EE'
           : INK_COLOR_PALETTE[0],
     });
-    addObject(created);
+    addOwnedObject(created);
     startEditingText(created.id);
   }
 
@@ -886,7 +961,7 @@ export default function JournalPageEditorScreen() {
         return obj;
       });
     } else if (composerMode === 'sticky_note') {
-      addObject(
+      addOwnedObject(
         createStickyNoteObject(activePage.objects.length + 1, {
           text: trimmed,
           noteColor: draftNoteColor,
@@ -927,7 +1002,7 @@ export default function JournalPageEditorScreen() {
       mimeType: picked.mimeType ?? 'image/jpeg',
     });
 
-    addObject(
+    addOwnedObject(
       createPhotoObject(
         localAsset.id,
         localAsset.width,
@@ -982,8 +1057,10 @@ export default function JournalPageEditorScreen() {
   }
 
   const showTextFormattingBar =
+    !isViewerRole &&
     selectedObject?.objectType === 'text' &&
     !selectedObject.locked &&
+    canModifyObject(selectedObject) &&
     !isDrawingMode;
 
   return (
@@ -1009,66 +1086,77 @@ export default function JournalPageEditorScreen() {
             <Ionicons name="chevron-back" size={20} color={DIARY_THEME.inkPrimary} />
           </Pressable>
 
-          <View style={styles.historyGroup}>
-            <Pressable
-              disabled={past.length === 0}
-              onPress={undo}
-              style={[styles.pillBtn, past.length === 0 && styles.disabledBtn]}
-            >
-              <Ionicons
-                name="arrow-undo-outline"
-                size={18}
-                color={DIARY_THEME.inkPrimary}
-              />
-            </Pressable>
-            <Pressable
-              disabled={future.length === 0}
-              onPress={redo}
-              style={[styles.pillBtn, future.length === 0 && styles.disabledBtn]}
-            >
-              <Ionicons
-                name="arrow-redo-outline"
-                size={18}
-                color={DIARY_THEME.inkPrimary}
-              />
-            </Pressable>
-            <Pressable
-              onPress={() =>
-                setActiveToolSheet(
-                  activeToolSheet === 'layers' ? 'none' : 'layers'
-                )
-              }
-              style={styles.layersTopBtn}
-            >
-              <Ionicons
-                name="layers-outline"
-                size={16}
-                color={DIARY_THEME.inkPrimary}
-              />
-              <Text style={styles.layersTopText}>{activePage.objects.length}</Text>
-            </Pressable>
-          </View>
+          {isViewerRole ? (
+            <View style={styles.viewOnlyPill}>
+              <Ionicons name="eye-outline" size={14} color={DIARY_THEME.inkSecondary} />
+              <Text style={styles.viewOnlyText}>View only</Text>
+            </View>
+          ) : (
+            <View style={styles.historyGroup}>
+              <Pressable
+                disabled={past.length === 0}
+                onPress={undo}
+                style={[styles.pillBtn, past.length === 0 && styles.disabledBtn]}
+              >
+                <Ionicons
+                  name="arrow-undo-outline"
+                  size={18}
+                  color={DIARY_THEME.inkPrimary}
+                />
+              </Pressable>
+              <Pressable
+                disabled={future.length === 0}
+                onPress={redo}
+                style={[styles.pillBtn, future.length === 0 && styles.disabledBtn]}
+              >
+                <Ionicons
+                  name="arrow-redo-outline"
+                  size={18}
+                  color={DIARY_THEME.inkPrimary}
+                />
+              </Pressable>
+              <Pressable
+                onPress={() =>
+                  setActiveToolSheet(
+                    activeToolSheet === 'layers' ? 'none' : 'layers'
+                  )
+                }
+                style={styles.layersTopBtn}
+              >
+                <Ionicons
+                  name="layers-outline"
+                  size={16}
+                  color={DIARY_THEME.inkPrimary}
+                />
+                <Text style={styles.layersTopText}>{activePage.objects.length}</Text>
+              </Pressable>
+            </View>
+          )}
 
-          <Pressable
-            onPress={() => void handleManualSave()}
-            style={[
-              styles.savePill,
-              !isDirty && saveStatus === 'saved' && styles.savedPill,
-            ]}
-          >
-            <Text
+          {isViewerRole ? (
+            <View style={{ width: 38 }} />
+          ) : (
+            <Pressable
+              onPress={() => void handleManualSave()}
               style={[
-                styles.savePillText,
-                !isDirty && saveStatus === 'saved' && styles.savedPillText,
+                styles.savePill,
+                !isDirty && saveStatus === 'saved' && styles.savedPill,
               ]}
             >
-              {saveStatus === 'saving'
-                ? 'Saving...'
-                : isDirty
-                  ? 'Save'
-                  : 'Saved'}
-            </Text>
-          </Pressable>
+              <Text
+                style={[
+                  styles.savePillText,
+                  !isDirty && saveStatus === 'saved' && styles.savedPillText,
+                ]}
+              >
+                {saveStatus === 'saving'
+                  ? 'Saving...'
+                  : isDirty
+                    ? 'Save'
+                    : 'Saved'}
+              </Text>
+            </Pressable>
+          )}
         </View>
 
         {hasRecoveredDraft ? (
@@ -1125,14 +1213,33 @@ export default function JournalPageEditorScreen() {
                 drawStrokeWidth={drawStrokeWidth}
                 remoteLiveStrokes={remoteLiveStrokes}
                 gesturesEnabled={!textModalOpen && activeToolSheet === 'none'}
+                readOnly={isViewerRole}
+                canModifyObject={canModifyObject}
+                canDeleteObject={canDeleteObject}
                 onSelectObject={selectObject}
-                onDoubleTapObject={openEditForObject}
-                onStartEditingText={handleStartEditingText}
+                onDoubleTapObject={(obj) => {
+                  if (canModifyObject(obj)) openEditForObject(obj);
+                }}
+                onStartEditingText={(obj) => {
+                  if (canModifyObject(obj)) handleStartEditingText(obj);
+                }}
                 onChangeInlineText={handleChangeInlineText}
                 onFinishEditingText={handleFinishEditingText}
-                onCommitTransform={updateObjectTransform}
-                onDeleteObject={deleteObject}
-                onToggleLockObject={toggleLockObject}
+                onCommitTransform={(id, transform) => {
+                  const obj = activePage.objects.find((o) => o.id === id);
+                  if (obj && !canModifyObject(obj)) return;
+                  updateObjectTransform(id, transform);
+                }}
+                onDeleteObject={(id) => {
+                  const obj = activePage.objects.find((o) => o.id === id);
+                  if (obj && !canDeleteObject(obj)) return;
+                  deleteObject(id);
+                }}
+                onToggleLockObject={(id) => {
+                  const obj = activePage.objects.find((o) => o.id === id);
+                  if (obj && !canModifyObject(obj)) return;
+                  toggleLockObject(id);
+                }}
                 onStrokeStart={handleStrokeStart}
                 onStrokeProgress={handleStrokeProgress}
                 onCompleteStroke={handleCompleteStroke}
@@ -1144,8 +1251,8 @@ export default function JournalPageEditorScreen() {
           </View>
         </GestureDetector>
 
-        {/* Contextual toolbar (hidden while keyboard is open to keep focus on text formatting) */}
-        {selectedObject && !isDrawingMode && !isKeyboardOpen ? (
+        {/* Contextual toolbar (hidden while keyboard is open or viewer mode) */}
+        {!isViewerRole && selectedObject && !isDrawingMode && !isKeyboardOpen ? (
           <ContextualObjectBar
             object={selectedObject}
             overlappingCount={overlappingCount}
@@ -1184,8 +1291,8 @@ export default function JournalPageEditorScreen() {
           </View>
         ) : null}
 
-        {/* Bottom dock OR Drawing toolbar (hidden when keyboard is open) */}
-        {!isKeyboardOpen ? (
+        {/* Bottom dock OR Drawing toolbar (hidden when keyboard is open or viewer mode) */}
+        {!isViewerRole && !isKeyboardOpen ? (
           isDrawingMode ? (
             <DrawingToolbar
               activeTool={drawTool}
@@ -1291,10 +1398,11 @@ export default function JournalPageEditorScreen() {
             <StickerBrowser
               onClose={() => setActiveToolSheet('none')}
               onSelectSticker={(sticker) => {
-                addObject(
+                addOwnedObject(
                   createStickerObject(sticker.id, activePage.objects.length + 1, {
                     centerX: activePage.dimensions.width / 2,
                     centerY: activePage.dimensions.height / 2,
+                    creatorId: currentUserId,
                   })
                 );
                 setActiveToolSheet('none');
@@ -1830,5 +1938,21 @@ const styles = StyleSheet.create({
   colorDotSelected: {
     borderWidth: 3,
     borderColor: DIARY_THEME.accentTerracotta,
+  },
+  viewOnlyPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 999,
+    backgroundColor: '#ECEEF3',
+    borderWidth: 1,
+    borderColor: '#D6DBE5',
+  },
+  viewOnlyText: {
+    fontSize: 12.5,
+    fontWeight: '700',
+    color: DIARY_THEME.inkSecondary,
   },
 });

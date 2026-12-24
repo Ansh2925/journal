@@ -30,7 +30,11 @@ export async function fetchAccessibleJournalsRemote(
     const journalIds = journalRows.map((j) => j.id);
 
     const [membersRes, pagesRes, settingsRes] = await Promise.all([
-      client.from('journal_members').select('*').in('journal_id', journalIds),
+      client
+        .from('journal_members')
+        .select('*')
+        .in('journal_id', journalIds)
+        .eq('status', 'active'),
       client
         .from('pages')
         .select('id, journal_id, page_order')
@@ -118,7 +122,11 @@ export async function fetchJournalByIdRemote(
   if (!row) return null;
 
   const [membersRes, pagesRes, settingsRes] = await Promise.all([
-    client.from('journal_members').select('*').eq('journal_id', journalId),
+    client
+      .from('journal_members')
+      .select('*')
+      .eq('journal_id', journalId)
+      .eq('status', 'active'),
     client
       .from('pages')
       .select('id, page_order')
@@ -186,6 +194,10 @@ export async function createJournalRemote(
     ...journal,
     id: row.id,
     ownerId: row.owner_id,
+    visibility: row.visibility,
+    shareCode: row.share_code ?? undefined,
+    currentUserRole: 'owner',
+    currentUserPermissions: { canEditOthers: true, canDeleteOthers: true },
     createdAt: Date.parse(row.created_at) || journal.createdAt,
     updatedAt: Date.parse(row.updated_at) || journal.updatedAt,
   };
@@ -203,7 +215,6 @@ export async function updateJournalRemote(journal: Journal): Promise<void> {
       cover_url: payload.cover_url,
       cover_id: payload.cover_id,
       cover_type: payload.cover_type,
-      visibility: payload.visibility,
       metadata: payload.metadata,
     })
     .eq('id', journal.id);
@@ -263,11 +274,10 @@ export async function removeJournalMemberRemote(
 ): Promise<void> {
   if (!isUuid(journalId) || !isUuid(memberUserId)) return;
   const client = requireSupabase();
-  const { error } = await client
-    .from('journal_members')
-    .delete()
-    .eq('journal_id', journalId)
-    .eq('user_id', memberUserId);
+  const { error } = await client.rpc('remove_journal_member', {
+    target_journal_id: journalId,
+    target_member_user_id: memberUserId,
+  });
   if (error) throw new Error(error.message);
 }
 
@@ -282,9 +292,11 @@ export async function updateJournalSettingsRemote(
 ): Promise<void> {
   if (!isUuid(journalId)) return;
   const client = requireSupabase();
-  const { error } = await client
-    .from('journal_settings')
-    .update(settings)
-    .eq('journal_id', journalId);
+  const { error } = await client.rpc('update_journal_collaboration_settings', {
+    target_journal_id: journalId,
+    p_allow_collaboration: Boolean(settings.allow_collaboration ?? true),
+    p_can_edit_others: Boolean(settings.can_edit_others ?? false),
+    p_can_delete_others: Boolean(settings.can_delete_others ?? false),
+  });
   if (error) throw new Error(error.message);
 }

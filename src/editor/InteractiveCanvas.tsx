@@ -64,6 +64,9 @@ interface InteractiveCanvasProps {
   drawStrokeWidth: number;
   remoteLiveStrokes?: RemoteLiveStroke[];
   gesturesEnabled: boolean;
+  readOnly?: boolean;
+  canModifyObject?: (object: PageObject) => boolean;
+  canDeleteObject?: (object: PageObject) => boolean;
   onSelectObject: (objectId: string | null) => void;
   onDoubleTapObject: (object: PageObject) => void;
   onStartEditingText: (object: PageObject) => void;
@@ -103,6 +106,9 @@ export function InteractiveCanvas({
   drawStrokeWidth,
   remoteLiveStrokes,
   gesturesEnabled,
+  readOnly = false,
+  canModifyObject,
+  canDeleteObject,
   onSelectObject,
   onDoubleTapObject,
   onStartEditingText,
@@ -208,10 +214,14 @@ export function InteractiveCanvas({
         height: obj.dimensions.height,
         rotation: obj.rotation,
         layerOrder: obj.layerOrder,
-        locked: Boolean(obj.locked),
+        locked: Boolean(
+          readOnly ||
+            obj.locked ||
+            (canModifyObject ? !canModifyObject(obj) : false)
+        ),
       }));
     hitBoxes.set(sortedDesc);
-  }, [hitBoxes, page.objects]);
+  }, [canModifyObject, hitBoxes, page.objects, readOnly]);
 
   useEffect(() => {
     if (selectedObject && !isInteracting.get()) {
@@ -269,9 +279,15 @@ export function InteractiveCanvas({
 
   const handleTapAt = useCallback(
     (screenX: number, screenY: number) => {
+      if (readOnly) {
+        onSelectObject(null);
+        return;
+      }
       const logicalX = screenX / scale;
       const logicalY = screenY / scale;
       const hit = hitTestPageObjects(page.objects, logicalX, logicalY, 20);
+      const isEffectivelyLocked = (obj: PageObject) =>
+        Boolean(obj.locked || (canModifyObject ? !canModifyObject(obj) : false));
 
       // Stage 3/4: While actively editing a text box
       if (textInteractionState === 'editing' && editingTextObjectId) {
@@ -303,7 +319,7 @@ export function InteractiveCanvas({
       // Two-stage text box interaction:
       // Stage 1: tap unselected text box -> select (do not open keyboard)
       // Stage 2: tap already-selected unlocked text box -> enter editing mode
-      if (hit.objectType === 'text' && !hit.locked) {
+      if (hit.objectType === 'text' && !isEffectivelyLocked(hit)) {
         if (wasAlreadySelected) {
           lastTapId.set(null);
           onStartEditingText(hit);
@@ -316,7 +332,7 @@ export function InteractiveCanvas({
       }
 
       const isStickyOrBanner =
-        !hit.locked &&
+        !isEffectivelyLocked(hit) &&
         (hit.objectType === 'sticky_note' ||
           (hit.objectType === 'decorative' &&
             hit.content.variant === 'ribbon_banner'));
@@ -339,6 +355,7 @@ export function InteractiveCanvas({
       onSelectObject(hit.id);
     },
     [
+      canModifyObject,
       editingTextObjectId,
       lastTapId,
       lastTapTime,
@@ -347,6 +364,7 @@ export function InteractiveCanvas({
       onSelectObject,
       onStartEditingText,
       page.objects,
+      readOnly,
       scale,
       selectedObjectId,
       textInteractionState,
@@ -888,7 +906,7 @@ export function InteractiveCanvas({
         </View>
       </GestureDetector>
 
-      {isDrawingMode && gesturesEnabled ? (
+      {isDrawingMode && gesturesEnabled && !readOnly ? (
         <View
           pointerEvents="box-only"
           style={[
@@ -911,7 +929,7 @@ export function InteractiveCanvas({
         />
       ) : null}
 
-      {isEditing && editingTextObject ? (
+      {isEditing && editingTextObject && !readOnly ? (
         <InlineTextEditor
           ref={inlineEditorRef}
           object={editingTextObject}
@@ -929,8 +947,12 @@ export function InteractiveCanvas({
       ) : null}
 
       <SelectionOverlay
-        visible={!isDrawingMode && Boolean(selectedObject)}
-        locked={Boolean(selectedObject?.locked)}
+        visible={!readOnly && !isDrawingMode && Boolean(selectedObject)}
+        locked={Boolean(
+          readOnly ||
+            selectedObject?.locked ||
+            (selectedObject && canModifyObject ? !canModifyObject(selectedObject) : false)
+        )}
         isEditingText={isEditing}
         textInteractionState={textInteractionState}
         scale={scale}
@@ -947,10 +969,14 @@ export function InteractiveCanvas({
         onCommitTransform={commitActiveTransform}
         onExitEditingText={onFinishEditingText}
         onDelete={() => {
-          if (selectedObjectId) onDeleteObject(selectedObjectId);
+          if (!selectedObjectId || !selectedObject) return;
+          if (canDeleteObject && !canDeleteObject(selectedObject)) return;
+          onDeleteObject(selectedObjectId);
         }}
         onToggleLock={() => {
-          if (selectedObjectId) onToggleLockObject(selectedObjectId);
+          if (!selectedObjectId || !selectedObject) return;
+          if (canModifyObject && !canModifyObject(selectedObject)) return;
+          onToggleLockObject(selectedObjectId);
         }}
       />
     </View>

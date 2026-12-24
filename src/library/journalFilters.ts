@@ -1,5 +1,7 @@
 import { Journal, JournalPermissions } from '@/document/types';
 
+export type HomeJournalScope = 'all' | 'my' | 'shared';
+
 export interface FriendCategoryTab {
   id: string; // 'all' or sharer user id/key
   label: string; // 'All' or friend's display name
@@ -95,13 +97,20 @@ export function filterJournals(params: {
   currentUserId: string;
   selectedTabId: string;
   searchQuery: string;
+  scope?: HomeJournalScope;
   onlySharedWithMe?: boolean;
 }): Journal[] {
   const accessible = getAccessibleJournals(params.journals, params.currentUserId);
   const query = params.searchQuery.trim().toLowerCase();
+  const effectiveScope: HomeJournalScope = params.onlySharedWithMe
+    ? 'shared'
+    : params.scope ?? 'all';
 
   return accessible.filter((journal) => {
-    if (params.onlySharedWithMe && !journal.isSharedWithMe) {
+    if (effectiveScope === 'shared' && !journal.isSharedWithMe) {
+      return false;
+    }
+    if (effectiveScope === 'my' && journal.isSharedWithMe) {
       return false;
     }
 

@@ -30,7 +30,99 @@ export function subscribeJournalLibraryRealtime(params: {
       { event: '*', schema: 'public', table: 'journal_members' },
       () => params.onSyncNeeded()
     )
+    .on(
+      'postgres_changes',
+      { event: '*', schema: 'public', table: 'journal_settings' },
+      () => params.onSyncNeeded()
+    )
     .subscribe();
+
+  return () => {
+    void client.removeChannel(channel);
+  };
+}
+
+/**
+ * Subscribes to collaboration events (invitations, join requests, notifications,
+ * membership changes, and sharing settings) with automatic cleanup.
+ */
+export function subscribeCollaborationRealtime(params: {
+  userId: string;
+  journalId?: string;
+  onInvitationChange?: () => void;
+  onNotificationInsert?: (notificationId: string) => void;
+  onNotificationChange?: () => void;
+  onMembershipChange?: () => void;
+}): () => void {
+  const client = getSupabaseClient();
+  if (!client || !isUuid(params.userId)) return () => {};
+
+  const channelName = `collab:${params.userId}:${params.journalId ?? 'all'}:${++subscriptionSeq}`;
+  const channel = client.channel(channelName);
+
+  if (params.onInvitationChange) {
+    const filter = params.journalId
+      ? `journal_id=eq.${params.journalId}`
+      : undefined;
+    channel.on(
+      'postgres_changes',
+      {
+        event: '*',
+        schema: 'public',
+        table: 'journal_invitations',
+        ...(filter ? { filter } : {}),
+      },
+      () => params.onInvitationChange?.()
+    );
+  }
+
+  if (params.onNotificationInsert || params.onNotificationChange) {
+    channel.on(
+      'postgres_changes',
+      {
+        event: '*',
+        schema: 'public',
+        table: 'notifications',
+        filter: `user_id=eq.${params.userId}`,
+      },
+      (payload) => {
+        if (payload.eventType === 'INSERT') {
+          const id = (payload.new as { id?: string } | null)?.id;
+          if (id) params.onNotificationInsert?.(id);
+        }
+        params.onNotificationChange?.();
+      }
+    );
+  }
+
+  if (params.onMembershipChange) {
+    const filter = params.journalId
+      ? `journal_id=eq.${params.journalId}`
+      : undefined;
+    channel
+      .on(
+        'postgres_changes',
+        {
+          event: '*',
+          schema: 'public',
+          table: 'journal_members',
+          ...(filter ? { filter } : {}),
+        },
+        () => params.onMembershipChange?.()
+      )
+      .on(
+        'postgres_changes',
+        {
+          event: '*',
+          schema: 'public',
+          table: 'journal_settings',
+          ...(filter ? { filter } : {}),
+        },
+        () => params.onMembershipChange?.()
+      );
+  }
+
+  channel.subscribe();
 
   return () => {
     void client.removeChannel(channel);

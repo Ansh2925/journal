@@ -5,9 +5,13 @@ import {
   CoverType,
   Journal,
   JournalCollaborator,
+  JournalCurrentUserPermissions,
+  JournalMemberRole,
   JournalPermissions,
+  JournalSharingPermissions,
   JournalTypeLabel,
   JournalUserRef,
+  JournalVisibility,
   PaperBackground,
   UserPreferences,
   UserProfile,
@@ -38,10 +42,16 @@ interface JournalMetadataBlob {
   coverImageUri?: string;
   ownerId?: string;
   ownerName?: string;
+  ownerAvatarUrl?: string;
+  visibility?: JournalVisibility;
+  shareCode?: string;
+  currentUserRole?: JournalMemberRole;
+  currentUserPermissions?: JournalCurrentUserPermissions;
   isSharedWithMe?: boolean;
   sharedBy?: JournalUserRef;
   collaborators?: JournalCollaborator[];
   permissions?: JournalPermissions;
+  sharingPermissions?: JournalSharingPermissions;
 }
 
 interface UserProfileRow {
@@ -101,9 +111,19 @@ function rowToJournal(row: JournalRow): Journal {
     pageIds: safeParseJson<string[]>(row.page_ids_json, []),
     ownerId: meta.ownerId ?? 'local-user',
     ownerName: meta.ownerName ?? DEFAULT_PROFILE.displayName,
+    ownerAvatarUrl: meta.ownerAvatarUrl,
+    visibility: meta.visibility ?? (isShared || (meta.collaborators?.length ?? 0) > 0 ? 'shared' : 'private'),
+    shareCode: meta.shareCode,
+    currentUserRole: meta.currentUserRole ?? (isShared ? 'viewer' : 'owner'),
+    currentUserPermissions:
+      meta.currentUserPermissions ??
+      (isShared
+        ? { canEditOthers: false, canDeleteOthers: false }
+        : { canEditOthers: true, canDeleteOthers: true }),
     isSharedWithMe: isShared,
     sharedBy: meta.sharedBy,
     collaborators: meta.collaborators ?? [],
+    sharingPermissions: meta.sharingPermissions,
     permissions:
       meta.permissions ??
       (isShared
@@ -129,10 +149,16 @@ function serializeMetadata(journal: Journal): string {
     coverImageUri: journal.coverImageUri,
     ownerId: journal.ownerId ?? 'local-user',
     ownerName: journal.ownerName ?? DEFAULT_PROFILE.displayName,
+    ownerAvatarUrl: journal.ownerAvatarUrl,
+    visibility: journal.visibility ?? 'private',
+    shareCode: journal.shareCode,
+    currentUserRole: journal.currentUserRole,
+    currentUserPermissions: journal.currentUserPermissions,
     isSharedWithMe: Boolean(journal.isSharedWithMe),
     sharedBy: journal.sharedBy,
     collaborators: journal.collaborators ?? [],
     permissions: journal.permissions,
+    sharingPermissions: journal.sharingPermissions,
   };
   return JSON.stringify(meta);
 }

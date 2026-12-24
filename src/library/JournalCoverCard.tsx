@@ -1,6 +1,6 @@
 import { Ionicons } from '@expo/vector-icons';
 import React from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { Image, Pressable, StyleSheet, Text, View } from 'react-native';
 import { Journal } from '@/document/types';
 import { JournalCoverArtwork } from '@/library/JournalCoverArtwork';
 import { DIARY_THEME, getTextColorForBackground } from '@/theme/diaryTheme';
@@ -13,6 +13,17 @@ interface JournalCardProps {
 
 const AVATAR_TONES = ['#F4B8CC', '#B8D4E8', '#C9DFBE', '#E9C9A2'];
 
+function formatUpdatedLabel(ts: number): string {
+  const diffMin = Math.floor((Date.now() - ts) / 60000);
+  if (diffMin < 1) return 'Just now';
+  if (diffMin < 60) return `${diffMin}m ago`;
+  const diffHr = Math.floor(diffMin / 60);
+  if (diffHr < 24) return `${diffHr}h ago`;
+  const diffDay = Math.floor(diffHr / 24);
+  if (diffDay < 7) return `${diffDay}d ago`;
+  return new Date(ts).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+}
+
 export function JournalCard({
   journal,
   onPress,
@@ -21,7 +32,10 @@ export function JournalCard({
   const titleColor = getTextColorForBackground(journal.coverColor);
   const pageCount = journal.pageIds.length;
   const collaborators = journal.collaborators ?? [];
-  const isShared = Boolean(journal.isSharedWithMe);
+  const isSharedWithMe = Boolean(journal.isSharedWithMe);
+  const isOwnedShared =
+    !isSharedWithMe &&
+    (journal.visibility === 'shared' || collaborators.length > 0);
 
   return (
     <Pressable
@@ -57,23 +71,23 @@ export function JournalCard({
 
           {/* Top row: Shared / Private badge & Subtle cover emblem */}
           <View style={styles.topRow}>
-            <View style={styles.statusPill}>
+            <View style={[styles.statusPill, (isSharedWithMe || isOwnedShared) && styles.sharedPill]}>
               <Ionicons
                 name={
-                  isShared
+                  isSharedWithMe || isOwnedShared
                     ? 'people-outline'
-                    : collaborators.length > 0
-                      ? 'people'
-                      : 'lock-closed-outline'
+                    : 'lock-closed-outline'
                 }
                 size={11}
                 color={DIARY_THEME.inkPrimary}
               />
               <Text numberOfLines={1} style={styles.statusText}>
-                {isShared
-                  ? journal.sharedBy?.name ?? 'Shared'
-                  : collaborators.length > 0
-                    ? `${collaborators.length + 1}`
+                {isSharedWithMe
+                  ? journal.sharedBy?.name ?? journal.ownerName ?? 'Shared'
+                  : isOwnedShared
+                    ? collaborators.length > 0
+                      ? `${collaborators.length + 1} members`
+                      : 'Shared'
                     : 'Private'}
               </Text>
             </View>
@@ -100,6 +114,18 @@ export function JournalCard({
             <View style={styles.avatarRow}>
               {collaborators.slice(0, 3).map((person, index) => {
                 const initials = person.name.trim().slice(0, 1).toUpperCase() || '?';
+                if (person.avatarUrl) {
+                  return (
+                    <Image
+                      key={person.id}
+                      source={{ uri: person.avatarUrl }}
+                      style={[
+                        styles.avatarDot,
+                        { marginLeft: index === 0 ? 0 : -6 },
+                      ]}
+                    />
+                  );
+                }
                 return (
                   <View
                     key={person.id}
@@ -161,8 +187,9 @@ export function JournalCard({
           {journal.title}
         </Text>
         <Text numberOfLines={1} style={styles.belowMeta}>
-          {journal.journalType ?? 'Personal Diary'} • {pageCount}{' '}
-          {pageCount === 1 ? 'page' : 'pages'}
+          {isSharedWithMe
+            ? `by ${journal.ownerName ?? journal.sharedBy?.name ?? 'Friend'} • ${formatUpdatedLabel(journal.updatedAt)}`
+            : `${pageCount} ${pageCount === 1 ? 'page' : 'pages'} • ${formatUpdatedLabel(journal.updatedAt)}`}
         </Text>
       </View>
     </Pressable>
@@ -235,10 +262,13 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 4,
     maxWidth: '88%',
-    backgroundColor: 'rgba(255, 253, 248, 0.82)',
+    backgroundColor: 'rgba(255, 253, 248, 0.85)',
     paddingHorizontal: 7,
     paddingVertical: 3,
     borderRadius: 999,
+  },
+  sharedPill: {
+    backgroundColor: 'rgba(252, 233, 223, 0.94)',
   },
   statusText: {
     fontSize: 10,

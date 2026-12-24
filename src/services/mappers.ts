@@ -8,8 +8,10 @@ import {
   CoverType,
   Journal,
   JournalCollaborator,
+  JournalMemberRole,
   JournalPage,
   JournalTypeLabel,
+  JournalVisibility,
   PageObject,
   PageType,
   PaperBackground,
@@ -66,9 +68,10 @@ export function journalToDbInsert(
     cover_id: journal.coverId ?? null,
     cover_type: resolvedCoverType,
     visibility:
-      (journal.collaborators?.length ?? 0) > 0 || journal.isSharedWithMe
+      journal.visibility ??
+      ((journal.collaborators?.length ?? 0) > 0 || journal.isSharedWithMe
         ? 'shared'
-        : 'private',
+        : 'private'),
     metadata: metadata as unknown as Json,
   };
 }
@@ -84,25 +87,49 @@ export function dbRowToJournal(params: {
   const { row, members, profilesById, currentUserId, pageIds, settings } = params;
   const meta = ((row.metadata as JournalMetadataJson | null) ?? {});
   const isOwner = row.owner_id === currentUserId;
-  const currentMember = members.find((m) => m.user_id === currentUserId);
+  const activeMembers = members.filter((m) => (m.status ?? 'active') === 'active');
+  const currentMember = activeMembers.find((m) => m.user_id === currentUserId);
   const ownerProfile = profilesById[row.owner_id];
 
-  const collaborators: JournalCollaborator[] = members
+  const collaborators: JournalCollaborator[] = activeMembers
     .filter((m) => m.user_id !== row.owner_id && m.role !== 'owner')
     .map((m) => {
       const p = profilesById[m.user_id];
       return {
         id: m.user_id,
         name: p?.full_name || p?.email || 'Collaborator',
+        avatarUrl: p?.avatar_url ?? undefined,
         role: m.role === 'editor' ? 'editor' : 'viewer',
+        status: m.status ?? 'active',
+        canEditOthers: Boolean(m.can_edit_others),
+        canDeleteOthers: Boolean(m.can_delete_others),
         addedAt: Date.parse(m.joined_at) || undefined,
       };
     });
+
+  const currentUserRole: JournalMemberRole = isOwner
+    ? 'owner'
+    : currentMember?.role === 'editor'
+      ? 'editor'
+      : 'viewer';
 
   const canEdit =
     isOwner ||
     (currentMember?.role === 'editor' &&
       (settings?.allow_collaboration ?? true));
+
+  const currentUserPermissions = isOwner
+    ? { canEditOthers: true, canDeleteOthers: true }
+    : {
+        canEditOthers:
+          currentMember?.role === 'editor' &&
+          (settings?.allow_collaboration ?? true) &&
+          Boolean(currentMember.can_edit_others),
+        canDeleteOthers:
+          currentMember?.role === 'editor' &&
+          (settings?.allow_collaboration ?? true) &&
+          Boolean(currentMember.can_delete_others),
+      };
 
   const resolvedCoverId = row.cover_id ?? meta.coverId ?? undefined;
   const resolvedCoverType: CoverType =
@@ -125,11 +152,17 @@ export function dbRowToJournal(params: {
     pageIds,
     ownerId: row.owner_id,
     ownerName: ownerProfile?.full_name || ownerProfile?.email || 'Journal Owner',
+    ownerAvatarUrl: ownerProfile?.avatar_url ?? undefined,
+    visibility: (row.visibility as JournalVisibility) ?? 'private',
+    shareCode: row.share_code ?? undefined,
+    currentUserRole,
+    currentUserPermissions,
     isSharedWithMe: !isOwner,
     sharedBy: !isOwner
       ? {
           id: row.owner_id,
           name: ownerProfile?.full_name || ownerProfile?.email || 'Friend',
+          avatarUrl: ownerProfile?.avatar_url ?? undefined,
         }
       : undefined,
     collaborators,
@@ -213,11 +246,12 @@ export function pageObjectToDbRow(
   fallbackUserId: string | null
 ): Database['public']['Tables']['elements']['Insert'] {
   const creatorId =
-    obj.objectType === 'drawing'
+    obj.creatorId ??
+    (obj.objectType === 'drawing'
       ? obj.content.userId ?? fallbackUserId
       : obj.objectType === 'sticker'
         ? obj.content.creatorId ?? fallbackUserId
-        : fallbackUserId;
+        : fallbackUserId);
 
   const contentPayload = {
     ...(obj.content as unknown as Record<string, unknown>),
@@ -262,6 +296,7 @@ export function dbRowToPageObject(row: ElementDbRow): PageObject {
   const base = {
     id: row.id,
     name: typeof __name === 'string' ? __name : undefined,
+    creatorId: row.user_id ?? undefined,
     position: { x: row.position_x, y: row.position_y },
     dimensions: { width: row.width, height: row.height },
     rotation: row.rotation,

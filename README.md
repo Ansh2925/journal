@@ -9,7 +9,11 @@ Designed to feel like a physical keepsake diary—featuring a 3D animated hardco
 ## Key Features
 
 - **3D Hardcover Authentication**: Animated physical diary entry (`BlankIntro` → `Journal3D` slide-in → cover opening → inner-page `LoginForm` / `SignupForm`), supporting Email/Password and Google OAuth 2.0 PKCE (`everpage://auth/callback`) with local SQLite credential fallback.
-- **Journal Library & Cover Customization**: Warm off-white shelf dashboard (`src/app/index.tsx`) with dynamic ownership/collaborator filter pills (`All` + friend names), folded-corner `NewJournalCard`, role-aware `JournalActionSheet`, owner/editor/viewer permissions, and `48` bundled cover artworks (`assets/covers/`, `5:7` gallery) alongside solid `COVER_PRESETS` and custom covers (`coverType`: `preset` / `palette` / `custom`) synced across SQLite and Supabase.
+- **Journal Library & Cover Customization**: Warm off-white shelf dashboard (`src/app/index.tsx`) with **All / My Journals / Shared With Me** scope tabs alongside friend-based filter pills, a **Join a Journal** quick-entry card, folded-corner `NewJournalCard` (Personal vs. Shared), `NotificationBell` unread badge, role-aware `JournalActionSheet`, and `48` bundled cover artworks (`assets/covers/`, `5:7` gallery) alongside solid `COVER_PRESETS`, visual paper pattern swatches, and mini-page template thumbnails (`JournalPaperPreviews`) synced across SQLite and Supabase.
+- **Shared Journals, Invitations & RBAC Collaboration**:
+  - **6-Character CSPRNG Share Codes**: Cryptographically random `A–Z`/`0–9` sharing codes generated and validated in PostgreSQL with collision retries, one-tap copy/share (`ShareCodeCard`), code regeneration that immediately invalidates prior codes, and **Join a Journal** 6-box code entry (`src/app/journal/join.tsx`) that creates an approval-required join request rather than exposing journal contents directly.
+  - **Message-Style Invitation Inbox & Activity Feed**: Dedicated `/notifications` inbox (`src/app/notifications.tsx`) presenting owner invitations and join requests (`InvitationMessageCard` with owner avatar, cover preview, personal message, role, and inline **Accept / Decline** actions) executed atomically in PostgreSQL, backed by Realtime-deduplicated notifications (`dedupe_key`).
+  - **Role-Based Access Control (Owner / Editor / Viewer)**: Dedicated Sharing Management screen (`src/app/journal/share.tsx`), member role changes, soft member revocation (`status = 'removed'`), and per-editor `can_edit_others` / `can_delete_others` toggles enforced by RLS and live editor/viewer UI restrictions (`View only` mode for viewers, element-creator ownership checks for editors).
 - **Freeform Skia Canvas (`1080 × 1520` Logical Space)**: Resolution-independent page coordinate model scaled responsively to any viewport with soft paper grain, lined/grid/dotted patterns, polaroid/taped/rounded photo frames, sticky notes, decorative accents, stickers, text boxes, and freehand ink strokes.
 - **Touch & Handle Manipulation**: UI-thread drag, two-finger pinch-to-resize and rotate, floating transformation boundary handles (Top-Left Delete, Top-Right Lock/Unlock, Bottom-Right Resize & Rotate), layer cycling, drag-to-reorder `LayerPanel`, and multi-step Undo/Redo history.
 - **Dynamic Text Boxes & Keyboard-Aware Toolbar**: Explicit three-state text interaction (`unselected` → `selected` → `editing`) with upper-left exit-editing button, top-center move handle while editing, auto-wrapping `fitTextToBox` layout, font families (`handwriting`, `script`, `serif`, `clean`), alignment, bold/italic/underline/strikethrough, highlight color, line/paragraph spacing, and a flex-docked formatting bar powered by `useKeyboardInset` that tracks actual keyboard overlap cleanly on Android edge-to-edge, gesture navigation, and iOS.
@@ -51,12 +55,16 @@ flowchart TD
     Auth -- "Email / Local Auth Success" --> Home
 
     Gate -- "Yes" --> Home["/ (Journal Library Dashboard)"]
-    Home --> NewOrEditJournal["/journal/create (Cover, Theme & Settings)"]
-    Home --> Viewer["/journal/[journalId] (Page Carousel & Preloader)"]
+    Home --> NewOrEditJournal["/journal/create (Personal or Shared, Cover & Paper Previews)"]
+    Home --> JoinJournal["/journal/join (6-Char Share Code Entry)"]
+    Home --> Notifications["/notifications (Invitations Inbox & Activity)"]
+    Home --> Viewer["/journal/[journalId] (Page Carousel & Role Badge)"]
     Home --> Settings["/settings (Profile, Account, Preferences, Logout)"]
 
+    Viewer --> ShareMgmt["/journal/share (Share Code, Invites, Members & Permissions)"]
+    Home --> ShareMgmt
     Viewer --> Assets["/assets (Stickers & Imported Photo Library)"]
-    Viewer --> Editor["/editor/[pageId] (Skia Freeform Editor)"]
+    Viewer --> Editor["/editor/[pageId] (Skia Freeform Editor / View-Only Mode)"]
     Editor --> Assets
 ```
 
@@ -151,17 +159,37 @@ flowchart TD
 - **Serialized Queue**: `draftTimer`, `commitSave`, and `closeEditor` share `runSerializedSync` so background autosaves never race ahead of or overlap an explicit manual save.
 - **Explicit Deletion List**: `syncPageElementsRemote` deletes only explicit `deletedElementIds` rather than treating any remote row absent from `page.objects` as deleted—preventing local saves from erasing a collaborator's concurrent insert.
 
+### 5. Shared Journal, Invitation & RBAC Pipeline
+
+```mermaid
+flowchart LR
+    Owner["Owner (Enables Sharing / Sends Invite)"] -->|"CSPRNG share_code or email invite"| InvTable["journal_invitations (pending)"]
+    Requester["Friend (/journal/join 6-Char Code)"] -->|"request_join_journal_by_code"| InvTable
+    InvTable -->|"Realtime + notifications (dedupe_key)"| Inbox["/notifications & /journal/share"]
+    Inbox -->|"respond_to_journal_invitation (FOR UPDATE)"| Decision{"Accept / Approve?"}
+    Decision -- "Yes (Atomic Tx)" --> Member["journal_members (active, role, can_edit/delete_others)"]
+    Decision -- "No" --> Declined["status = declined (No access granted)"]
+    Member -->|"RLS private.* helpers + Editor checks"| EditorUI["Owner / Editor / View-Only Editor"]
+```
+
+- **Secure Share Codes**: `private.generate_share_code()` uses `gen_random_bytes(16)` with `< 252` rejection sampling over `ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789` and database uniqueness constraints (`private` journals force `share_code = NULL`).
+- **No Code-Only Bypass**: Submitting a valid 6-character code creates a `pending` `join_request` and notifies the owner; journal pages and storage objects remain inaccessible until the owner approves the request.
+- **Individual Member Permission Precedence**: `private.can_modify_element_row` and `private.can_delete_element_row` evaluate `journal_members.can_edit_others` / `can_delete_others` directly for active editors (with `journal_settings` acting only as defaults for newly accepted members), while `trg_protect_journal_owner_membership` prevents demoting or removing the journal owner.
+
 ---
 
 ## Module Guide
 
 ### `src/app/` — Expo Router Screens & Layouts
 - `_layout.tsx`: Root wrapper initializing SQLite (`getDatabase`), `AuthProvider`, font loading, `GestureHandlerRootView`, `SafeAreaProvider`, and session-guarded route redirects.
-- `index.tsx`: Home **Journal Library** screen with owner/shared category filtering, search, `NewJournalCard`, responsive cover grid, and quick action sheets.
+- `index.tsx`: Home **Journal Library** screen with **All / My Journals / Shared With Me** scope tabs, friend category pills, search, `NotificationBell`, `JoinJournalCard`, Personal/Shared/Join quick modal, `NewJournalCard`, Realtime library sync, and responsive cover grid.
 - `auth/` (`_layout.tsx`, `index.tsx`, `callback.tsx`): 3D animated diary authentication entry and OAuth deep-link callback route (`everpage://auth/callback`).
-- `journal/create.tsx`: Journal creation and cover/theme/sharing settings modal featuring live `5:7` preview, `CoverGallery` (`48` bundled covers), solid `COVER_PRESETS` toggle, and cover material styles.
-- `journal/[journalId].tsx`: Horizontal `FlatList` page carousel using `SkiaPagePreview`, tappable header mini-cover (`JournalCoverArtwork`) linking to cover settings, page creation from templates, deletion, and background `preloadJournalAssets`.
-- `editor/[pageId].tsx`: Full-screen visual page editor combining `InteractiveCanvas`, `ContextualObjectBar`, `TextFormattingToolbar`, `DrawingToolbar`, `LayerPanel`, `StickerBrowser`, and PNG export/share controls.
+- `journal/create.tsx`: Journal creation and cover/theme/sharing settings modal featuring Personal vs. Shared toggle (with post-create `ShareCodeCard` confirmation modal), live `5:7` preview, `CoverGallery` (`48` bundled covers), solid `COVER_PRESETS` toggle, and visual paper/template thumbnails (`JournalPaperPreviews`).
+- `journal/join.tsx`: **Join a Journal** screen with 6 auto-advancing uppercase `A–Z`/`0–9` boxes, paste & backspace support, optional message to owner, and approval-pending feedback.
+- `journal/share.tsx`: Dedicated **Sharing & Members** management screen (enable/disable toggle, `ShareCodeCard` with copy/share & regenerate, user email lookup & invitation form, pending join requests/invitations, `MemberList`, and `journal_settings` defaults).
+- `notifications.tsx`: **Inbox & Activity** screen rendering owner invitations and join requests via `InvitationMessageCard` with inline Accept/Decline actions alongside read/unread activity notifications.
+- `journal/[journalId].tsx`: Horizontal `FlatList` page carousel using `SkiaPagePreview`, role badge (`SharedJournalBadge`), sharing shortcut, viewer read-only adaptation (`View Page` with hidden create/delete controls), and background `preloadJournalAssets`.
+- `editor/[pageId].tsx`: Full-screen visual page editor combining `InteractiveCanvas`, `ContextualObjectBar`, `TextFormattingToolbar`, `DrawingToolbar`, `LayerPanel`, `StickerBrowser`, and role-aware RBAC (`View only` read-only mode, element `creatorId` permission enforcement, and live Realtime membership revocation handling).
 - `assets.tsx`: Tabbed browser for bundled stickers and local imported journal photos.
 - `settings.tsx` & `src/settings/`: Profile card & modal editor, journal overview links, preferences, and confirmation-guarded sign out.
 
@@ -180,10 +208,16 @@ flowchart TD
 - `layers.ts`: Predictable z-order normalization (`normalizeLayerOrder`), hit-testing (`findOverlappingObjects`), bring forward/back/front/back, and top-to-bottom drag reordering helpers.
 - `stickers.ts` & `decoratives.ts`: Metadata, categories, search helpers, and decorative vector definitions.
 
-### `src/library/` — Shelf Cards, Cover Gallery & Action Sheets
+### `src/collaboration/` — Shared Journal, Invitation & Notification UI
+- `JoinJournalCard.tsx` & `ShareCodeCard.tsx`: Home entry card for code joining and 6-character share-code display with Web clipboard / native Share sheet and regeneration confirmation.
+- `InvitationMessageCard.tsx` & `InvitationActions.tsx`: Message-style invitation and join-request cards displaying sender avatar, journal cover preview, personal message, role selector (for join requests), and double-submit-guarded Accept/Decline buttons.
+- `MemberList.tsx`, `MemberRoleSelector.tsx`, `SharedJournalBadge.tsx`, & `NotificationBell.tsx`: Member role/permission management list (`canEditOthers` / `canDeleteOthers` toggles & removal confirmation), subtle role/shared pills, and unread notification bell badge.
+
+### `src/library/` — Shelf Cards, Cover Gallery, Paper Previews & Action Sheets
 - `JournalCoverArtwork.tsx`: Shared `expo-image` cover surface (`cachePolicy="memory-disk"`, `decodeFormat="rgb"`) resolving bundled presets (`coverId`), custom URIs, or solid palette colors.
 - `CoverGallery.tsx`: Responsive multi-column (`2`/`3`/`4`) horizontal cover picker displaying `48` bundled `5:7` covers with book-spine crease styling and selection badges.
-- `JournalCoverCard.tsx`, `NewJournalCard.tsx`, `HomeSubViews.tsx`, & `JournalActionSheet.tsx`: Library shelf cards, mini-covers, filter/shared lists, and role-aware management sheets.
+- `JournalPaperPreviews.tsx`: Visual `PaperPatternThumbnail` swatches (Warm Cream, Soft Grid, Bullet Dots) and miniature `PageTemplateThumbnail` previews (Blank Page, Daily Diary, Scrapbook Grid, Starry Night) for `journal/create.tsx`.
+- `JournalCoverCard.tsx`, `NewJournalCard.tsx`, `HomeSubViews.tsx`, `journalFilters.ts`, & `JournalActionSheet.tsx`: Library shelf cards (with owner/collaborator/updated captions), scope/friend filtering, shared lists, and role-aware management sheets.
 
 ### `src/canvas/` — Skia Rendering Engine
 - `SkiaPageCanvas.tsx`: Core Skia `<Canvas>` renderer drawing paper fills/patterns, ordered `SkiaObjectNode` children, local live drawing strokes (`liveStrokeSvgPath`), and remote collaborator live strokes.
@@ -193,7 +227,7 @@ flowchart TD
 - `useSkiaImageMap.ts`: Parallel, incremental, downsampled Skia image loader + LRU texture cache + `preloadJournalAssets`.
 
 ### `src/editor/` & `src/drawing/` — Interactive Canvas, Tools & Ink
-- `InteractiveCanvas.tsx`: Scales `1080 × 1520` logical space to stage bounds, enforces two-stage text box tap interaction (`unselected` → `selected` → `editing`), routes one-finger pan / two-finger pinch-rotate / canvas zoom, and prevents pointer gestures from conflicting with active text input.
+- `InteractiveCanvas.tsx`: Scales `1080 × 1520` logical space to stage bounds, enforces two-stage text box tap interaction (`unselected` → `selected` → `editing`) and `readOnly` / per-element RBAC lock checks, routes one-finger pan / two-finger pinch-rotate / canvas zoom, and prevents pointer gestures from conflicting with active text input.
 - `SelectionOverlay.tsx`: Reanimated-synchronized bounding box with Delete/Lock/Resize+Rotate handles when selected, and an upper-left exit-editing close button plus top-center move handle pill while editing text.
 - `InlineTextEditor.tsx` & `TextFormattingToolbar.tsx`: Reanimated-tracked inline `TextInput` overlay paired with a focus-preserving, horizontally scrollable formatting bar positioned directly above the keyboard via `useKeyboardInset`.
 - `ContextualObjectBar.tsx` & `LayerPanel.tsx`: Selected-element quick actions (layer order, lock, duplicate, frame style, overlap cycle, rename) and drag-reorderable layer drawer.
@@ -212,9 +246,9 @@ flowchart TD
 
 ### `src/services/`, `src/hooks/`, `src/lib/` — Cloud Sync & Storage
 - `lib/supabase.ts` & `types/database.ts`: Typed Supabase client with persistent local session adapter (`supabase_kv`).
-- `services/authService.ts`, `journalService.ts`, `pageService.ts`, `mappers.ts`, `retry.ts`: Remote auth, sharing/invites, journal/page/element CRUD, timestamp resolution, and exponential retry helpers.
+- `services/authService.ts`, `journalService.ts`, `journalSharingService.ts`, `journalInvitationService.ts`, `journalMembershipService.ts`, `notificationService.ts`, `pageService.ts`, `mappers.ts`, `retry.ts`: Remote auth, sharing code management, invitations/join requests, member RBAC management, notifications, journal/page/element CRUD, timestamp resolution, and exponential retry helpers.
 - `services/storageService.ts` & `services/assetHydrationService.ts`: Signed URL generation, bucket uploads (`journal-images`), and singleflight cache-aside photo hydration.
-- `services/realtimeService.ts`, `hooks/useJournalEditorSync.ts`, `hooks/useJournals.ts`, `hooks/useKeyboardInset.ts`: Library-level and page-level Postgres Changes + Broadcast subscriptions with echo filtering, plus window-overlap keyboard inset tracking for Android edge-to-edge and iOS.
+- `services/realtimeService.ts`, `hooks/useJournalEditorSync.ts`, `hooks/useJournalSharing.ts`, `hooks/useJournalInvitations.ts`, `hooks/useJournalMembership.ts`, `hooks/useJournalNotifications.ts`, `hooks/useJournals.ts`, `hooks/useKeyboardInset.ts`: Library-level, collaboration-level, and page-level Postgres Changes + Broadcast subscriptions with echo filtering and `AppState` resume refresh, plus window-overlap keyboard inset tracking (`barInsets.bottom`-compensated) for Android edge-to-edge and iOS.
 
 ---
 
@@ -223,9 +257,10 @@ flowchart TD
 - **SQLite (`src/storage/db.ts`)**: `journals` (including `cover_id`, `cover_type`), `pages` (includes `document_json`, `draft_json`, `draft_updated_at`), `local_assets` (file paths & dimensions only—never image BLOBs), `user_profile`, `user_preferences`, `auth_users`, `auth_sessions`, `supabase_kv`.
 - **Supabase PostgreSQL (`supabase/migrations/`)**:
   - `profiles` — User profiles linked to `auth.users`
-  - `journals`, `journal_members`, `journal_settings` — Multi-user ownership, cover metadata (`cover_id`, `cover_type` in `'palette' | 'preset' | 'custom'` via `202612180001_add_journal_cover_fields.sql`), roles (`owner`/`editor`/`viewer`), and granular edit/delete permissions enforced by RLS
+  - `journals`, `journal_members`, `journal_settings` — Multi-user ownership, cover metadata (`cover_id`, `cover_type` in `'palette' | 'preset' | 'custom'` via `202612180001_add_journal_cover_fields.sql`), unique 6-character CSPRNG `share_code` (`^[A-Z0-9]{6}$`, NULL when `private`), membership `status` (`'active' | 'removed'`), roles (`owner`/`editor`/`viewer`), owner-protection triggers, and individual `can_edit_others`/`can_delete_others` permissions enforced by RLS (`202612240001_shared_journal_collaboration.sql`)
+  - `journal_invitations`, `notifications` — Pending/accepted/declined/cancelled/expired invitations & code-based join requests, deduplicated (`dedupe_key`) activity notifications, `13` authenticated `SECURITY DEFINER` RPCs, and Realtime publication (`202612240001_shared_journal_collaboration.sql`, `202612240002_collaboration_indexes_and_legacy_rpc.sql`)
   - `pages`, `elements`, `element_history` — Persisted page documents, individual canvas rows (`text`, `image`, `sticker`, `sticky_note`, `drawing`, `decorative`), and edit snapshots
-  - **Storage Bucket**: Private `journal-images` bucket (`<journalId>/<assetId>.<ext>`) protected by journal membership RLS policies
+  - **Storage Buckets**: Private `journal-images` (`<journalId>/<assetId>.<ext>`), `journal-covers`, and `user-avatars` protected by active-membership and invitation-participant RLS policies
 
 ---
 

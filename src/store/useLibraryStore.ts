@@ -258,6 +258,17 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
 
     if (isSupabaseConfigured() && isUuid(profile.id)) {
       journal = await createJournalRemote(journal, profile.id);
+      if (input.visibility === 'shared') {
+        journal = {
+          ...journal,
+          visibility: 'shared',
+          sharingPermissions: {
+            allowCollaboration: true,
+            allowEditOthers: false,
+            allowDeleteOthers: false,
+          },
+        };
+      }
       firstPage = { ...firstPage, journalId: journal.id };
       firstPage = await createPageRemote(firstPage, profile.id);
     }

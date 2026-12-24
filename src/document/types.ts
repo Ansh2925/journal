@@ -59,15 +59,101 @@ export type JournalTypeLabel =
   | 'Scrapbook'
   | 'Project Journal';
 
+export type JournalVisibility = 'private' | 'shared';
+export type JournalMemberRole = 'owner' | 'editor' | 'viewer';
+export type JournalMemberStatus = 'active' | 'removed';
+export type JournalInvitationKind = 'invitation' | 'join_request';
+export type JournalInvitationStatus =
+  | 'pending'
+  | 'accepted'
+  | 'declined'
+  | 'cancelled'
+  | 'expired';
+export type NotificationType =
+  | 'journal_invitation'
+  | 'join_request'
+  | 'invitation_accepted'
+  | 'invitation_declined'
+  | 'member_joined'
+  | 'member_removed'
+  | 'role_changed';
+
 export interface JournalUserRef {
   id: string;
   name: string;
   avatarColor?: string;
+  avatarUrl?: string;
 }
 
 export interface JournalCollaborator extends JournalUserRef {
   role: 'editor' | 'viewer';
+  status?: JournalMemberStatus;
+  canEditOthers?: boolean;
+  canDeleteOthers?: boolean;
   addedAt?: number;
+}
+
+export interface JournalCurrentUserPermissions {
+  canEditOthers: boolean;
+  canDeleteOthers: boolean;
+}
+
+export interface JournalInvitation {
+  id: string;
+  journalId: string;
+  senderId: string;
+  recipientId: string;
+  kind: JournalInvitationKind;
+  role: 'editor' | 'viewer';
+  message?: string;
+  status: JournalInvitationStatus;
+  createdAt: number;
+  respondedAt?: number;
+  expiresAt: number;
+  journalTitle: string;
+  journalCoverId?: string;
+  journalCoverType?: CoverType;
+  journalCoverColor: string;
+  journalAccentColor: string;
+  journalCoverStyle: CoverStyle;
+  journalCoverImageUri?: string;
+  senderName: string;
+  senderAvatarUrl?: string;
+  recipientName: string;
+  recipientAvatarUrl?: string;
+}
+
+export interface AppNotification {
+  id: string;
+  userId: string;
+  actorId?: string;
+  journalId?: string;
+  invitationId?: string;
+  type: NotificationType;
+  title: string;
+  body: string;
+  metadata?: Record<string, unknown>;
+  readAt?: number;
+  createdAt: number;
+}
+
+export interface JoinCodeResult {
+  outcome:
+    | 'already_owner'
+    | 'already_member'
+    | 'already_pending'
+    | 'has_invitation'
+    | 'request_sent';
+  invitationId: string | null;
+  journalId: string;
+  journalTitle: string;
+  existingRole: string | null;
+}
+
+export interface InviteUserPreview {
+  userId: string;
+  fullName: string;
+  avatarUrl?: string;
 }
 
 export interface JournalPermissions {
@@ -116,6 +202,11 @@ export interface Journal {
   pageIds: string[];
   ownerId?: string;
   ownerName?: string;
+  ownerAvatarUrl?: string;
+  visibility?: JournalVisibility;
+  shareCode?: string;
+  currentUserRole?: JournalMemberRole;
+  currentUserPermissions?: JournalCurrentUserPermissions;
   isSharedWithMe?: boolean;
   sharedBy?: JournalUserRef;
   collaborators?: JournalCollaborator[];
@@ -135,6 +226,7 @@ export interface NormalizedCropRect {
 export interface BasePageObject {
   id: string;
   name?: string;
+  creatorId?: string;
   objectType: PageObjectType;
   position: Position;
   dimensions: Dimensions;

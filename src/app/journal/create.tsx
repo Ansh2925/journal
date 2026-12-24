@@ -3,6 +3,7 @@ import { router, useLocalSearchParams } from 'expo-router';
 import React, { useState } from 'react';
 import {
   Alert,
+  Modal,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -11,6 +12,7 @@ import {
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { ShareCodeCard } from '@/collaboration/ShareCodeCard';
 import { COVER_PRESETS, PAPER_BACKGROUNDS } from '@/document/constants';
 import {
   DEFAULT_COVER,
@@ -25,6 +27,7 @@ import {
   CoverType,
   Journal,
   JournalTypeLabel,
+  JournalVisibility,
   PaperBackground,
 } from '@/document/types';
 import { CoverGallery } from '@/library/CoverGallery';
@@ -53,7 +56,10 @@ const JOURNAL_TYPES: JournalTypeLabel[] = [
 ];
 
 export default function JournalCoverSettingsScreen() {
-  const { journalId } = useLocalSearchParams<{ journalId?: string }>();
+  const { journalId, visibility } = useLocalSearchParams<{
+    journalId?: string;
+    visibility?: string;
+  }>();
   const journals = useLibraryStore((state) => state.journals);
   const existingJournal = journalId
     ? journals.find((item) => item.id === journalId)
@@ -61,16 +67,19 @@ export default function JournalCoverSettingsScreen() {
 
   return (
     <JournalCoverSettingsForm
-      key={existingJournal?.id ?? 'new'}
+      key={existingJournal?.id ?? (visibility === 'shared' ? 'new-shared' : 'new')}
       existingJournal={existingJournal}
+      initialVisibility={visibility === 'shared' ? 'shared' : 'private'}
     />
   );
 }
 
 function JournalCoverSettingsForm({
   existingJournal,
+  initialVisibility = 'private',
 }: {
   existingJournal?: Journal;
+  initialVisibility?: JournalVisibility;
 }) {
   const createNewJournal = useLibraryStore((state) => state.createNewJournal);
   const updateJournalSettings = useLibraryStore(
@@ -116,6 +125,11 @@ function JournalCoverSettingsForm({
   const [initialTemplateId, setInitialTemplateId] = useState<string>(
     PAGE_TEMPLATES[1].id
   );
+  const [visibility, setVisibility] = useState<JournalVisibility>(
+    existingJournal?.visibility ?? initialVisibility
+  );
+  const [createdSharedJournal, setCreatedSharedJournal] =
+    useState<Journal | null>(null);
   const [isSaving, setIsSaving] = useState(false);
 
   const hasCoverArtwork =
@@ -165,9 +179,14 @@ function JournalCoverSettingsForm({
           coverId: resolvedCoverId,
           coverType,
           defaultBackground,
+          visibility,
           initialTemplateId,
         });
-        router.replace(`/journal/${journal.id}`);
+        if (visibility === 'shared' && journal.shareCode) {
+          setCreatedSharedJournal(journal);
+        } else {
+          router.replace(`/journal/${journal.id}`);
+        }
       }
     } finally {
       setIsSaving(false);
@@ -453,6 +472,44 @@ function JournalCoverSettingsForm({
         {/* First page template (create mode only) */}
         {!isEditing ? (
           <View style={styles.section}>
+            <Text style={styles.sectionLabel}>Privacy & Sharing</Text>
+            <View style={styles.visibilityRow}>
+              {(['private', 'shared'] as const).map((v) => {
+                const active = visibility === v;
+                return (
+                  <Pressable
+                    key={v}
+                    onPress={() => setVisibility(v)}
+                    style={[
+                      styles.visibilityCard,
+                      active && styles.visibilityCardActive,
+                    ]}
+                  >
+                    <Ionicons
+                      name={v === 'private' ? 'lock-closed-outline' : 'people-outline'}
+                      size={18}
+                      color={active ? '#C26D53' : DIARY_THEME.inkSecondary}
+                    />
+                    <Text
+                      style={[
+                        styles.visibilityTitle,
+                        active && styles.visibilityTitleActive,
+                      ]}
+                    >
+                      {v === 'private' ? 'Personal' : 'Shared'}
+                    </Text>
+                    <Text style={styles.visibilitySub}>
+                      {v === 'private' ? 'Just for you' : '6-char invite code'}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+          </View>
+        ) : null}
+
+        {!isEditing ? (
+          <View style={styles.section}>
             <Text style={styles.sectionLabel}>First Page Template</Text>
             <View style={styles.templateList}>
               {PAGE_TEMPLATES.map((tpl) => {
@@ -506,6 +563,59 @@ function JournalCoverSettingsForm({
           </Pressable>
         )}
       </ScrollView>
+
+      {/* Shared Journal Creation Confirmation Modal */}
+      <Modal
+        visible={Boolean(createdSharedJournal)}
+        transparent
+        animationType="fade"
+        onRequestClose={() => {
+          if (createdSharedJournal) {
+            router.replace(`/journal/${createdSharedJournal.id}`);
+          }
+        }}
+      >
+        <View style={styles.shareModalBackdrop}>
+          <View style={styles.shareModalCard}>
+            <Ionicons name="checkmark-circle" size={38} color="#C26D53" />
+            <Text style={styles.shareModalTitle}>Shared Journal Ready</Text>
+            <Text style={styles.shareModalSub}>
+              &ldquo;{createdSharedJournal?.title}&rdquo; was created with a unique sharing code.
+            </Text>
+            {createdSharedJournal?.shareCode ? (
+              <ShareCodeCard
+                compact
+                code={createdSharedJournal.shareCode}
+                journalTitle={createdSharedJournal.title}
+              />
+            ) : null}
+            <Pressable
+              style={styles.shareModalPrimary}
+              onPress={() => {
+                if (createdSharedJournal) {
+                  router.replace(
+                    `/journal/share?journalId=${createdSharedJournal.id}`
+                  );
+                }
+              }}
+            >
+              <Text style={styles.shareModalPrimaryText}>
+                Invite Friends & Manage Sharing
+              </Text>
+            </Pressable>
+            <Pressable
+              style={styles.shareModalSecondary}
+              onPress={() => {
+                if (createdSharedJournal) {
+                  router.replace(`/journal/${createdSharedJournal.id}`);
+                }
+              }}
+            >
+              <Text style={styles.shareModalSecondaryText}>Open Journal</Text>
+            </Pressable>
+          </View>
+        </View>
+      </Modal>
     </SafeAreaView>
   );
 }
@@ -885,5 +995,82 @@ const styles = StyleSheet.create({
     fontSize: 14,
     fontWeight: '700',
     color: DIARY_THEME.accentDanger,
+  },
+  visibilityRow: {
+    flexDirection: 'row',
+    gap: 10,
+  },
+  visibilityCard: {
+    flex: 1,
+    padding: 12,
+    borderRadius: 14,
+    backgroundColor: DIARY_THEME.bgCard,
+    borderWidth: 1,
+    borderColor: DIARY_THEME.borderWarm,
+    alignItems: 'center',
+    gap: 3,
+  },
+  visibilityCardActive: {
+    borderColor: '#C26D53',
+    borderWidth: 2,
+    backgroundColor: '#FFF6F1',
+  },
+  visibilityTitle: {
+    fontSize: 14,
+    fontWeight: '700',
+    color: DIARY_THEME.inkPrimary,
+  },
+  visibilityTitleActive: {
+    color: '#A9583E',
+  },
+  visibilitySub: {
+    fontSize: 11.5,
+    color: DIARY_THEME.inkMuted,
+  },
+  shareModalBackdrop: {
+    flex: 1,
+    backgroundColor: 'rgba(38, 28, 20, 0.45)',
+    justifyContent: 'center',
+    paddingHorizontal: 20,
+  },
+  shareModalCard: {
+    backgroundColor: '#FFFFFF',
+    borderRadius: 22,
+    padding: 20,
+    gap: 12,
+    alignItems: 'stretch',
+  },
+  shareModalTitle: {
+    fontSize: 20,
+    fontWeight: '800',
+    color: DIARY_THEME.inkPrimary,
+    textAlign: 'center',
+  },
+  shareModalSub: {
+    fontSize: 13.5,
+    color: DIARY_THEME.inkSecondary,
+    textAlign: 'center',
+  },
+  shareModalPrimary: {
+    height: 46,
+    borderRadius: 13,
+    backgroundColor: '#C26D53',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  shareModalPrimaryText: {
+    fontSize: 14,
+    fontWeight: '700',
+    color: '#FFFFFF',
+  },
+  shareModalSecondary: {
+    height: 40,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  shareModalSecondaryText: {
+    fontSize: 14,
+    fontWeight: '700',
+    color: '#C26D53',
   },
 });

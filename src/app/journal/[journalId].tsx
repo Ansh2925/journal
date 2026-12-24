@@ -15,10 +15,13 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { SkiaPagePreview } from '@/canvas/SkiaPagePreview';
 import { preloadJournalAssets } from '@/canvas/useSkiaImageMap';
+import { SharedJournalBadge } from '@/collaboration/SharedJournalBadge';
 import { LOGICAL_PAGE_DIMENSIONS } from '@/document/constants';
 import { PAGE_TEMPLATES } from '@/document/templates';
 import { LocalAsset } from '@/document/types';
 import { JournalCoverArtwork } from '@/library/JournalCoverArtwork';
+import { subscribeCollaborationRealtime } from '@/services/realtimeService';
+import { useAuthStore } from '@/store/useAuthStore';
 import { useLibraryStore } from '@/store/useLibraryStore';
 import { DIARY_THEME } from '@/theme/diaryTheme';
 
@@ -42,11 +45,32 @@ export default function JournalPageViewerScreen() {
   const [activeIndex, setActiveIndex] = useState(0);
   const [showTemplatePicker, setShowTemplatePicker] = useState(false);
 
+  const authUser = useAuthStore((state) => state.user);
   const journal = journals.find((item) => item.id === journalId);
   const pages = useMemo(
     () => (journalId ? pagesByJournal[journalId] ?? [] : []),
     [journalId, pagesByJournal]
   );
+  const isOwner = Boolean(
+    journal && (!journal.isSharedWithMe || journal.ownerId === authUser?.id)
+  );
+  const canEdit = Boolean(
+    isOwner ||
+      (journal?.currentUserRole === 'editor' &&
+        (journal?.permissions?.canEdit ?? true))
+  );
+  const isViewer = Boolean(journal && !canEdit);
+
+  useEffect(() => {
+    if (!journalId || !authUser?.id) return;
+    return subscribeCollaborationRealtime({
+      userId: authUser.id,
+      journalId,
+      onMembershipChange: () => {
+        void refreshJournal(journalId);
+      },
+    });
+  }, [authUser?.id, journalId, refreshJournal]);
 
   const assetsById = useMemo(() => {
     const map: Record<string, LocalAsset> = {};
@@ -153,45 +177,67 @@ export default function JournalPageViewerScreen() {
             <Text numberOfLines={1} style={styles.journalTitle}>
               {journal?.title ?? 'Journal'}
             </Text>
-            <Text style={styles.pageCounter}>
-              {pages.length === 0
-                ? 'No pages yet'
-                : `Page ${Math.min(activeIndex + 1, pages.length)} of ${pages.length}`}
-            </Text>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 2 }}>
+              <Text style={styles.pageCounter}>
+                {pages.length === 0
+                  ? 'No pages yet'
+                  : `Page ${Math.min(activeIndex + 1, pages.length)} of ${pages.length}`}
+              </Text>
+              {journal?.visibility === 'shared' || journal?.isSharedWithMe ? (
+                <SharedJournalBadge
+                  compact
+                  variant={
+                    isViewer
+                      ? 'viewer'
+                      : isOwner
+                        ? 'shared'
+                        : 'editor'
+                  }
+                  label={
+                    isViewer
+                      ? 'View only'
+                      : isOwner
+                        ? 'Shared'
+                        : 'Editor'
+                  }
+                />
+              ) : null}
+            </View>
           </View>
         </Pressable>
 
         <View style={styles.rightActions}>
           <Pressable
             onPress={() =>
-              router.push({
-                pathname: '/assets',
-                params: { journalId },
-              })
+              router.push(`/journal/share?journalId=${journalId}`)
             }
+            accessibilityRole="button"
+            accessibilityLabel="Sharing and members"
             style={styles.circleBtn}
           >
             <Ionicons
-              name="images-outline"
+              name="people-outline"
               size={19}
               color={DIARY_THEME.inkPrimary}
             />
           </Pressable>
-          <Pressable
-            onPress={() =>
-              router.push({
-                pathname: '/journal/create',
-                params: { journalId },
-              })
-            }
-            style={styles.circleBtn}
-          >
-            <Ionicons
-              name="settings-outline"
-              size={19}
-              color={DIARY_THEME.inkPrimary}
-            />
-          </Pressable>
+          {isOwner ? (
+            <Pressable
+              onPress={() =>
+                router.push({
+                  pathname: '/journal/create',
+                  params: { journalId },
+                })
+              }
+              style={styles.circleBtn}
+            >
+              <Ionicons
+                name="settings-outline"
+                size={19}
+                color={DIARY_THEME.inkPrimary}
+              />
+            </Pressable>
+          ) : null}
         </View>
       </View>
 
@@ -265,32 +311,42 @@ export default function JournalPageViewerScreen() {
 
           {/* Bottom viewer actions */}
           <View style={styles.bottomBar}>
-            <Pressable
-              onPress={handleDeleteCurrentPage}
-              style={styles.secondaryBtn}
-            >
-              <Ionicons
-                name="trash-outline"
-                size={18}
-                color={DIARY_THEME.accentDanger}
-              />
-            </Pressable>
+            {canEdit ? (
+              <Pressable
+                onPress={handleDeleteCurrentPage}
+                style={styles.secondaryBtn}
+              >
+                <Ionicons
+                  name="trash-outline"
+                  size={18}
+                  color={DIARY_THEME.accentDanger}
+                />
+              </Pressable>
+            ) : null}
 
             <Pressable
               onPress={() => currentPage && router.push(`/editor/${currentPage.id}`)}
               style={styles.editPageBtn}
             >
-              <Ionicons name="create-outline" size={18} color="#FFFDF8" />
-              <Text style={styles.editPageText}>Edit Page</Text>
+              <Ionicons
+                name={canEdit ? 'create-outline' : 'eye-outline'}
+                size={18}
+                color="#FFFDF8"
+              />
+              <Text style={styles.editPageText}>
+                {canEdit ? 'Edit Page' : 'View Page'}
+              </Text>
             </Pressable>
 
-            <Pressable
-              onPress={() => setShowTemplatePicker(true)}
-              style={styles.addPageBtn}
-            >
-              <Ionicons name="add" size={20} color={DIARY_THEME.inkPrimary} />
-              <Text style={styles.addPageText}>New Page</Text>
-            </Pressable>
+            {canEdit ? (
+              <Pressable
+                onPress={() => setShowTemplatePicker(true)}
+                style={styles.addPageBtn}
+              >
+                <Ionicons name="add" size={20} color={DIARY_THEME.inkPrimary} />
+                <Text style={styles.addPageText}>New Page</Text>
+              </Pressable>
+            ) : null}
           </View>
         </View>
       )}

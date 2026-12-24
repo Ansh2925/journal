@@ -17,6 +17,7 @@ import {
   JournalPermissions,
   JournalTypeLabel,
   JournalUserRef,
+  JournalVisibility,
   PageObject,
   PageType,
   PaperBackground,
@@ -74,6 +75,8 @@ export interface CreateJournalInput {
   defaultBackground?: PaperBackground;
   ownerId?: string;
   ownerName?: string;
+  visibility?: JournalVisibility;
+  shareCode?: string;
   isSharedWithMe?: boolean;
   sharedBy?: JournalUserRef;
   collaborators?: JournalCollaborator[];
@@ -101,6 +104,12 @@ export function createJournal(input: CreateJournalInput): Journal {
     pageIds: [],
     ownerId: input.ownerId ?? 'local-user',
     ownerName: input.ownerName ?? 'My Diary Profile',
+    visibility: input.visibility ?? 'private',
+    shareCode: input.shareCode,
+    currentUserRole: input.isSharedWithMe ? undefined : 'owner',
+    currentUserPermissions: input.isSharedWithMe
+      ? undefined
+      : { canEditOthers: true, canDeleteOthers: true },
     isSharedWithMe: input.isSharedWithMe ?? false,
     sharedBy: input.sharedBy,
     collaborators: input.collaborators ?? [],

@@ -62,6 +62,18 @@ function RootNavigator() {
             name="journal/create"
             options={{ presentation: 'modal', animation: 'slide_from_bottom' }}
           />
+          <Stack.Screen
+            name="journal/join"
+            options={{ presentation: 'modal', animation: 'slide_from_bottom' }}
+          />
+          <Stack.Screen
+            name="journal/share"
+            options={{ animation: 'slide_from_right' }}
+          />
+          <Stack.Screen
+            name="notifications"
+            options={{ animation: 'slide_from_right' }}
+          />
           <Stack.Screen name="journal/[journalId]" />
           <Stack.Screen name="editor/[pageId]" />
           <Stack.Screen

@@ -36,6 +36,7 @@ interface JournalActionSheetProps {
     email: string,
     role: 'editor' | 'viewer'
   ) => Promise<JournalCollaborator | null>;
+  onOpenSharing?: (journal: Journal) => void;
   onRemoveMember?: (journalId: string, memberId: string) => Promise<void>;
   onDuplicate: (journalId: string) => Promise<void>;
   onDelete: (journalId: string) => Promise<void>;
@@ -53,6 +54,7 @@ export function JournalActionSheet({
   onChangeCover,
   onSaveCollaborators,
   onInviteByEmail,
+  onOpenSharing,
   onRemoveMember,
   onDuplicate,
   onDelete,
@@ -259,7 +261,15 @@ export function JournalActionSheet({
                   {permissions.canManageSharing ? (
                     <Pressable
                       style={styles.actionRow}
-                      onPress={() => setMode('sharing')}
+                      onPress={() => {
+                        if (onOpenSharing) {
+                          const target = journal;
+                          resetAndClose();
+                          onOpenSharing(target);
+                        } else {
+                          setMode('sharing');
+                        }
+                      }}
                     >
                       <Ionicons name="people-outline" size={19} color={DIARY_THEME.inkPrimary} />
                       <Text style={styles.actionText}>
