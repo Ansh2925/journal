@@ -264,6 +264,22 @@ flowchart LR
 
 ---
 
+## Android Release Size Optimization (`310.02 MB` → `53.59 MB`)
+
+The Android release APK (`android/app/build/outputs/apk/release/app-release.apk`) was reduced by **256.43 MB (-82.7%)**—from **310.02 MB** (~371 MB installed) down to **53.59 MB**—without removing visual features:
+
+| Optimization | Before | After | Change |
+| :--- | ---: | ---: | --- |
+| **Cover Artworks (`assets/covers/*.jpg`)** — 48 covers resized (`≤ 750 × 1050 px`, JPEG quality `82`) | `149.22 MB` | **`4.51 MB`** | **-144.71 MB** |
+| **Native ABIs (`android/gradle.properties`)** — Target `arm64-v8a` instead of all 4 ABIs (`x86`, `x86_64`, `armeabi-v7a`, `arm64-v8a`), plus `expo.gif.enabled=false` / `expo.webp.enabled=false` & removed unused native Expo modules | `142.66 MB` (`29` libs × 4 ABIs) | **`36.78 MB`** (`26` libs, `arm64-v8a`) | **-105.88 MB** |
+| **Icon Fonts (`metro.config.js` + `package.json`)** — Strip `17` unused `@expo/vector-icons` fonts & `expo-symbols` (`@expo-google-fonts/material-symbols`), keeping `Ionicons.ttf` & `Feather.ttf` | `4.82 MB` (`20` `.ttf`s) | **`0.42 MB`** (`2` `.ttf`s) | **-4.40 MB** |
+| **R8 + Resource Shrinking & Unused Modules** — Enable `android.enableShrinkResourcesInReleaseBuilds=true`; remove unused `@expo/ui`, `expo-glass-effect`, `expo-symbols` | `9.94 MB` DEX / `1.66 MB` ARSC | **`5.98 MB`** DEX / **`0.80 MB`** ARSC | **-4.82 MB** |
+| **Total Release APK (`app-release.apk`)** | **`310.02 MB`** | **`53.59 MB`** | **-256.43 MB** |
+
+*(For Play Store releases or 32-bit device support, override ABIs cleanly via `./gradlew bundleRelease -PreactNativeArchitectures=armeabi-v7a,arm64-v8a` or `./gradlew assembleRelease -PreactNativeArchitectures=armeabi-v7a,arm64-v8a -PenableAbiSplits=true`.)*
+
+---
+
 ## Setup & Running Locally
 
 ### Prerequisites
