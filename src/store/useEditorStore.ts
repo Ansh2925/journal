@@ -21,6 +21,7 @@ import { isSupabaseConfigured } from '@/lib/supabase';
 import {
   fetchPageByIdRemote,
   syncPageElementsRemote,
+  upsertSingleElementRemote,
 } from '@/services/pageService';
 import { isUuid } from '@/services/retry';
 import { getPageById, savePage, savePageDraft } from '@/storage/pageRepo';
@@ -198,6 +199,8 @@ interface EditorState {
   commitSave: () => Promise<JournalPage | null>;
   flushDraft: () => Promise<void>;
   closeEditor: () => Promise<void>;
+  syncObjectImmediately: (objectId: string) => Promise<boolean>;
+  discardPendingElementSync: (elementId: string) => void;
 }
 
 export const useEditorStore = create<EditorState>((set, get) => {
@@ -933,6 +936,51 @@ export const useEditorStore = create<EditorState>((set, get) => {
       if (activePage && isDirty) {
         await savePageDraft(activePage);
       }
+    },
+
+    syncObjectImmediately: async (objectId: string) => {
+      const page = get().activePage;
+      if (!page || !isSupabaseConfigured() || !isUuid(page.id) || !isUuid(page.journalId)) {
+        return false;
+      }
+      const target = page.objects.find((obj) => obj.id === objectId);
+      if (!target) return false;
+      const versionAtStart = pendingVersionById[objectId];
+      try {
+        const uid = useLibraryStore.getState().userProfile.id;
+        await upsertSingleElementRemote(page.id, target, isUuid(uid) ? uid : null);
+        if (versionAtStart !== undefined && pendingVersionById[objectId] === versionAtStart) {
+          delete pendingVersionById[objectId];
+        }
+        const nextPendingIds = Object.keys(pendingVersionById);
+        const nextDeletedIds = Object.keys(deletedVersionById);
+        if (get().activePage?.id === page.id) {
+          set({
+            pendingElementIds: nextPendingIds,
+            deletedElementIds: nextDeletedIds,
+            isDirty: nextPendingIds.length > 0 || nextDeletedIds.length > 0,
+          });
+        }
+        return true;
+      } catch {
+        return false;
+      }
+    },
+
+    discardPendingElementSync: (elementId: string) => {
+      const { activePage } = get();
+      if (activePage) {
+        void savePageDraft(activePage);
+      }
+      delete pendingVersionById[elementId];
+      delete deletedVersionById[elementId];
+      const nextPendingIds = Object.keys(pendingVersionById);
+      const nextDeletedIds = Object.keys(deletedVersionById);
+      set({
+        pendingElementIds: nextPendingIds,
+        deletedElementIds: nextDeletedIds,
+        isDirty: nextPendingIds.length > 0 || nextDeletedIds.length > 0,
+      });
     },
 
     closeEditor: async () => {

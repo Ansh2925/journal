@@ -14,9 +14,10 @@ Designed to feel like a physical keepsake diary—featuring a 3D animated hardco
   - **6-Character CSPRNG Share Codes**: Cryptographically random `A–Z`/`0–9` sharing codes generated and validated in PostgreSQL with collision retries, one-tap copy/share (`ShareCodeCard`), code regeneration that immediately invalidates prior codes, and **Join a Journal** 6-box code entry (`src/app/journal/join.tsx`) that creates an approval-required join request rather than exposing journal contents directly.
   - **Message-Style Invitation Inbox & Activity Feed**: Dedicated `/notifications` inbox (`src/app/notifications.tsx`) presenting owner invitations and join requests (`InvitationMessageCard` with owner avatar, cover preview, personal message, role, and inline **Accept / Decline** actions) executed atomically in PostgreSQL, backed by Realtime-deduplicated notifications (`dedupe_key`).
   - **Role-Based Access Control (Owner / Editor / Viewer)**: Dedicated Sharing Management screen (`src/app/journal/share.tsx`), member role changes, soft member revocation (`status = 'removed'`), and per-editor `can_edit_others` / `can_delete_others` toggles enforced by RLS and live editor/viewer UI restrictions (`View only` mode for viewers, element-creator ownership checks for editors).
+  - **Real-Time Element Locking**: Exclusive per-element locking across shared journals (`public.element_locks` + atomic PostgreSQL RPCs + Supabase Realtime) with a 30s TTL / 10s heartbeat renewal, collaborator avatar/username lock badges, `"You are editing"` indicators, debounced warning toasts, drag-race cancellation, and server-side RLS/trigger mutation enforcement.
 - **Freeform Skia Canvas (`1080 × 1520` Logical Space)**: Resolution-independent page coordinate model scaled responsively to any viewport with soft paper grain, lined/grid/dotted patterns, polaroid/taped/rounded photo frames, sticky notes, decorative accents, stickers, text boxes, and freehand ink strokes.
 - **Touch & Handle Manipulation**: UI-thread drag, two-finger pinch-to-resize and rotate, floating transformation boundary handles (Top-Left Delete, Top-Right Lock/Unlock, Bottom-Right Resize & Rotate), layer cycling, drag-to-reorder `LayerPanel`, and multi-step Undo/Redo history.
-- **Dynamic Text Boxes & Keyboard-Aware Toolbar**: Explicit three-state text interaction (`unselected` → `selected` → `editing`) with upper-left exit-editing button, top-center move handle while editing, auto-wrapping `fitTextToBox` layout, font families (`handwriting`, `script`, `serif`, `clean`), alignment, bold/italic/underline/strikethrough, highlight color, line/paragraph spacing, and a flex-docked formatting bar powered by `useKeyboardInset` that tracks actual keyboard overlap cleanly on Android edge-to-edge, gesture navigation, and iOS.
+- **Dynamic Text Boxes, Expanded Font Library & Keyboard-Aware Toolbar**: Explicit three-state text interaction (`unselected` → `selected` → `editing`) with top-center move handle while editing, auto-wrapping `fitTextToBox` layout, `26` font presets (`4` built-in system presets + `22` locally bundled Google Fonts across `65` static `.ttf` files in `assets/fonts/` covering Serif, Script, Sans, and Typewriter categories), central `expo-font` + Skia `TypefaceFontProvider` loading (`src/fonts/fontRegistry.ts`), an enhanced font picker with live typography previews, category filters, font search, and `Default` reset, plus alignment, bold/italic/underline/strikethrough, highlight color, line/paragraph spacing, and a flex-docked formatting bar powered by `useKeyboardInset`.
 - **Freehand Drawing & Eraser Engine**: Six instruments (`ballpoint`, `pencil`, `fountain`, `brush`, `highlighter`, `marker`) with pressure-sensitive stroke smoothing, 5 stroke thicknesses, preset + custom color picker, point/stroke eraser modes, zoom-out inspection, and live collaborative stroke broadcasting.
 - **Optimized Sticker Library**: `114` transparent RGBA sticker assets (`512 × 512`, `2.09 MB` total) paired with `128 × 128` thumbnails (`0.38 MB` total) rendered via `expo-image` (`cachePolicy="memory-disk"`, `decodeFormat="argb"`, `recyclingKey`).
 - **Cache-First Performance & Cloud Sync**:
@@ -178,10 +179,39 @@ flowchart LR
 
 ---
 
+### 6. Real-Time Element Locking Lifecycle
+
+```mermaid
+sequenceDiagram
+    participant UserA as "Collaborator A"
+    participant HookA as "useElementLocks (A)"
+    participant DB as "Supabase RPC + element_locks + RLS"
+    participant RT as "Supabase Realtime"
+    participant HookB as "useElementLocks (B)"
+
+    UserA->>HookA: Tap / drag / create / edit element
+    HookA->>DB: acquire_element_lock(journalId, elementId)
+    DB-->>HookA: success: true (30s TTL)
+    DB-->>RT: INSERT / UPDATE element_locks
+    RT-->>HookB: Update elementLocks[elementId] (locked badge + block selection)
+    loop Every 10s while selected
+        HookA->>DB: renew_element_lock(journalId, elementId)
+    end
+    UserA->>HookA: Deselect / exit / leave journal
+    HookA->>DB: release_element_lock / release_my_journal_element_locks
+    DB-->>RT: DELETE element_locks (REPLICA IDENTITY FULL)
+    RT-->>HookB: Remove lock badge (selectable again)
+```
+
+- **Atomic Server Acquisition**: `acquire_element_lock` uses `INSERT ... ON CONFLICT ON CONSTRAINT element_locks_element_id_key DO UPDATE` to guarantee only one collaborator wins concurrent selection/drag attempts; losing clients cancel active drags (`cancelDragSignal`) and show a debounced warning toast (`ElementLockToast`) with the owner's name and avatar.
+- **Heartbeat & Expiration Fallback**: Active locks renew every `10s` (`30s` TTL). If a collaborator disconnects or loses their lock, `onLockLost` disables editing, clears selection, and invokes `discardPendingElementSync` while `trg_elements_enforce_lock` rejects any unauthorized or expired server mutations.
+
+---
+
 ## Module Guide
 
 ### `src/app/` — Expo Router Screens & Layouts
-- `_layout.tsx`: Root wrapper initializing SQLite (`getDatabase`), `AuthProvider`, font loading, `GestureHandlerRootView`, `SafeAreaProvider`, and session-guarded route redirects.
+- `_layout.tsx`: Root wrapper initializing SQLite (`getDatabase`), `AuthProvider`, centralized boot-gated font loading (`useAppFonts`), `GestureHandlerRootView`, `SafeAreaProvider`, and session-guarded route redirects.
 - `index.tsx`: Home **Journal Library** screen with **All / My Journals / Shared With Me** scope tabs, friend category pills, search, `NotificationBell`, `JoinJournalCard`, Personal/Shared/Join quick modal, `NewJournalCard`, Realtime library sync, and responsive cover grid.
 - `auth/` (`_layout.tsx`, `index.tsx`, `callback.tsx`): 3D animated diary authentication entry and OAuth deep-link callback route (`everpage://auth/callback`).
 - `journal/create.tsx`: Journal creation and cover/theme/sharing settings modal featuring Personal vs. Shared toggle (with post-create `ShareCodeCard` confirmation modal), live `5:7` preview, `CoverGallery` (`48` bundled covers), solid `COVER_PRESETS` toggle, and visual paper/template thumbnails (`JournalPaperPreviews`).
@@ -189,7 +219,7 @@ flowchart LR
 - `journal/share.tsx`: Dedicated **Sharing & Members** management screen (enable/disable toggle, `ShareCodeCard` with copy/share & regenerate, user email lookup & invitation form, pending join requests/invitations, `MemberList`, and `journal_settings` defaults).
 - `notifications.tsx`: **Inbox & Activity** screen rendering owner invitations and join requests via `InvitationMessageCard` with inline Accept/Decline actions alongside read/unread activity notifications.
 - `journal/[journalId].tsx`: Horizontal `FlatList` page carousel using `SkiaPagePreview`, role badge (`SharedJournalBadge`), sharing shortcut, viewer read-only adaptation (`View Page` with hidden create/delete controls), and background `preloadJournalAssets`.
-- `editor/[pageId].tsx`: Full-screen visual page editor combining `InteractiveCanvas`, `ContextualObjectBar`, `TextFormattingToolbar`, `DrawingToolbar`, `LayerPanel`, `StickerBrowser`, and role-aware RBAC (`View only` read-only mode, element `creatorId` permission enforcement, and live Realtime membership revocation handling).
+- `editor/[pageId].tsx`: Full-screen visual page editor combining `InteractiveCanvas`, `ContextualObjectBar`, `TextFormattingToolbar`, `DrawingToolbar`, `LayerPanel`, `StickerBrowser`, `ElementLockToast`, real-time per-element locking (`useElementLocks`), and role-aware RBAC (`View only` read-only mode, element `creatorId` permission enforcement, and live Realtime membership revocation handling).
 - `assets.tsx`: Tabbed browser for bundled stickers and local imported journal photos.
 - `settings.tsx` & `src/settings/`: Profile card & modal editor, journal overview links, preferences, and confirmation-guarded sign out.
 
@@ -219,18 +249,22 @@ flowchart LR
 - `JournalPaperPreviews.tsx`: Visual `PaperPatternThumbnail` swatches (Warm Cream, Soft Grid, Bullet Dots) and miniature `PageTemplateThumbnail` previews (Blank Page, Daily Diary, Scrapbook Grid, Starry Night) for `journal/create.tsx`.
 - `JournalCoverCard.tsx`, `NewJournalCard.tsx`, `HomeSubViews.tsx`, `journalFilters.ts`, & `JournalActionSheet.tsx`: Library shelf cards (with owner/collaborator/updated captions), scope/friend filtering, shared lists, and role-aware management sheets.
 
+### `src/fonts/` — Bundled Typography & Central Font Loader
+- `fontRegistry.ts`: Single source of truth for all `26` `TextFontId` entries (`4` built-in system presets + `22` locally bundled Google Fonts across `65` `.ttf` files in `assets/fonts/`), category metadata (`FONT_CATEGORY_OPTIONS`), supported weight/italic capabilities, and singleton `ensureAppFontsLoaded` / `useAppFonts` registration for both `expo-font` and Skia `SkTypefaceFontProvider`.
+
 ### `src/canvas/` — Skia Rendering Engine
-- `SkiaPageCanvas.tsx`: Core Skia `<Canvas>` renderer drawing paper fills/patterns, ordered `SkiaObjectNode` children, local live drawing strokes (`liveStrokeSvgPath`), and remote collaborator live strokes.
+- `SkiaPageCanvas.tsx`: Core Skia `<Canvas>` renderer drawing paper fills/patterns, ordered `SkiaObjectNode` children, local live drawing strokes (`liveStrokeSvgPath`), and remote collaborator live strokes, gated on `useAppFonts()` readiness.
 - `SkiaPagePreview.tsx`: Lightweight thumbnail/preview wrapper used by the page carousel.
 - `SkiaObjectNode.tsx`: Renders photos (cropped/framed), stickers (with `flipX`), sticky notes, decorative elements, freehand strokes, and wrapped/decorated text boxes.
-- `skiaHelpers.ts`: Shared Skia path, shadow, and background pattern builders.
+- `skiaHelpers.ts`: Shared Skia path, shadow, background pattern, and `SkTypefaceFontProvider`-backed paragraph builders (`buildSkiaParagraph`).
 - `useSkiaImageMap.ts`: Parallel, incremental, downsampled Skia image loader + LRU texture cache + `preloadJournalAssets`.
 
 ### `src/editor/` & `src/drawing/` — Interactive Canvas, Tools & Ink
-- `InteractiveCanvas.tsx`: Scales `1080 × 1520` logical space to stage bounds, enforces two-stage text box tap interaction (`unselected` → `selected` → `editing`) and `readOnly` / per-element RBAC lock checks, routes one-finger pan / two-finger pinch-rotate / canvas zoom, and prevents pointer gestures from conflicting with active text input.
+- `InteractiveCanvas.tsx`: Scales `1080 × 1520` logical space to stage bounds, enforces two-stage text box tap interaction (`unselected` → `selected` → `editing`), `readOnly` / RBAC / collaborator-lock checks (including drag-race cancellation and `ElementLockIndicators`), routes one-finger pan / two-finger pinch-rotate / canvas zoom, and prevents pointer gestures from conflicting with active text input.
+- `ElementLockOverlays.tsx`: Renders collaborator lock borders/avatar pills (`ElementLockIndicators`), `"You are editing"` badges, and non-blocking `ElementLockToast` warnings.
 - `SelectionOverlay.tsx`: Reanimated-synchronized bounding box with Delete/Lock/Resize+Rotate handles when selected, and an upper-left exit-editing close button plus top-center move handle pill while editing text.
-- `InlineTextEditor.tsx` & `TextFormattingToolbar.tsx`: Reanimated-tracked inline `TextInput` overlay paired with a focus-preserving, horizontally scrollable formatting bar positioned directly above the keyboard via `useKeyboardInset`.
-- `ContextualObjectBar.tsx` & `LayerPanel.tsx`: Selected-element quick actions (layer order, lock, duplicate, frame style, overlap cycle, rename) and drag-reorderable layer drawer.
+- `InlineTextEditor.tsx` & `TextFormattingToolbar.tsx`: Reanimated-tracked inline `TextInput` overlay paired with a focus-preserving, horizontally scrollable formatting bar featuring live font previews, category filtering, font search, and `Default` reset, positioned directly above the keyboard via `useKeyboardInset`.
+- `ContextualObjectBar.tsx` & `LayerPanel.tsx`: Selected-element quick actions (layer order, lock, duplicate, frame style, overlap cycle, rename) and drag-reorderable layer drawer with collaborator lock badges and interaction guards.
 - `StickerBrowser.tsx` & `src/stickers/stickerModules.ts`: Category-filtered collections collage & sticker picker backed by `128px` thumbnails and `expo-image`.
 - `drawing/tools.ts`, `strokeSmoothing.ts`, `eraserEngine.ts`, `drawingPersistence.ts`, `collaboration.ts` & `editor/drawing/`: Brush configs, Catmull-Rom/pressure path smoothing, stroke/point erasure, batched stroke commits, and live stroke broadcast.
 
@@ -246,9 +280,9 @@ flowchart LR
 
 ### `src/services/`, `src/hooks/`, `src/lib/` — Cloud Sync & Storage
 - `lib/supabase.ts` & `types/database.ts`: Typed Supabase client with persistent local session adapter (`supabase_kv`).
-- `services/authService.ts`, `journalService.ts`, `journalSharingService.ts`, `journalInvitationService.ts`, `journalMembershipService.ts`, `notificationService.ts`, `pageService.ts`, `mappers.ts`, `retry.ts`: Remote auth, sharing code management, invitations/join requests, member RBAC management, notifications, journal/page/element CRUD, timestamp resolution, and exponential retry helpers.
+- `services/authService.ts`, `journalService.ts`, `journalSharingService.ts`, `journalInvitationService.ts`, `journalMembershipService.ts`, `notificationService.ts`, `elementLockService.ts`, `pageService.ts`, `mappers.ts`, `retry.ts`: Remote auth, sharing code management, invitations/join requests, member RBAC management, notifications, exclusive element lock RPCs & Realtime subscriptions, journal/page/element CRUD, timestamp resolution, and retry helpers.
 - `services/storageService.ts` & `services/assetHydrationService.ts`: Signed URL generation, bucket uploads (`journal-images`), and singleflight cache-aside photo hydration.
-- `services/realtimeService.ts`, `hooks/useJournalEditorSync.ts`, `hooks/useJournalSharing.ts`, `hooks/useJournalInvitations.ts`, `hooks/useJournalMembership.ts`, `hooks/useJournalNotifications.ts`, `hooks/useJournals.ts`, `hooks/useKeyboardInset.ts`: Library-level, collaboration-level, and page-level Postgres Changes + Broadcast subscriptions with echo filtering and `AppState` resume refresh, plus window-overlap keyboard inset tracking (`barInsets.bottom`-compensated) for Android edge-to-edge and iOS.
+- `services/realtimeService.ts`, `hooks/useElementLocks.ts`, `hooks/useJournalEditorSync.ts`, `hooks/useJournalSharing.ts`, `hooks/useJournalInvitations.ts`, `hooks/useJournalMembership.ts`, `hooks/useJournalNotifications.ts`, `hooks/useJournals.ts`, `hooks/useKeyboardInset.ts`: Library-level, collaboration-level, lock-level, and page-level Postgres Changes + Broadcast subscriptions with echo filtering, heartbeat lock renewal, and `AppState` resume refresh, plus window-overlap keyboard inset tracking (`barInsets.bottom`-compensated) for Android edge-to-edge and iOS.
 
 ---
 
@@ -259,7 +293,7 @@ flowchart LR
   - `profiles` — User profiles linked to `auth.users`
   - `journals`, `journal_members`, `journal_settings` — Multi-user ownership, cover metadata (`cover_id`, `cover_type` in `'palette' | 'preset' | 'custom'` via `202612180001_add_journal_cover_fields.sql`), unique 6-character CSPRNG `share_code` (`^[A-Z0-9]{6}$`, NULL when `private`), membership `status` (`'active' | 'removed'`), roles (`owner`/`editor`/`viewer`), owner-protection triggers, and individual `can_edit_others`/`can_delete_others` permissions enforced by RLS (`202612240001_shared_journal_collaboration.sql`)
   - `journal_invitations`, `notifications` — Pending/accepted/declined/cancelled/expired invitations & code-based join requests, deduplicated (`dedupe_key`) activity notifications, `13` authenticated `SECURITY DEFINER` RPCs, and Realtime publication (`202612240001_shared_journal_collaboration.sql`, `202612240002_collaboration_indexes_and_legacy_rpc.sql`)
-  - `pages`, `elements`, `element_history` — Persisted page documents, individual canvas rows (`text`, `image`, `sticker`, `sticky_note`, `drawing`, `decorative`), and edit snapshots
+  - `pages`, `elements`, `element_history`, `element_locks` — Persisted page documents, individual canvas rows (`text`, `image`, `sticker`, `sticky_note`, `drawing`, `decorative`), edit snapshots, and exclusive real-time element locks (`UNIQUE(element_id)`, `REPLICA IDENTITY FULL`, 30s TTL, member-only SELECT RLS, `trg_elements_enforce_lock` mutation guard, and `5` atomic lock RPCs in `202612260001_element_locks.sql` & `202612260002_fix_acquire_element_lock_conflict.sql`)
   - **Storage Buckets**: Private `journal-images` (`<journalId>/<assetId>.<ext>`), `journal-covers`, and `user-avatars` protected by active-membership and invitation-participant RLS policies
 
 ---

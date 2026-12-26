@@ -150,6 +150,7 @@ function rebuildDrawingFromLogicalStrokes(
 export interface EraseResult {
   objects: PageObject[];
   changed: boolean;
+  modifiedDrawingIds: string[];
   deletedDrawingIds: string[];
 }
 
@@ -164,6 +165,7 @@ export function eraseDrawingsAtPoint(params: {
   mode: EraserMode;
   currentUserId: string;
   allowEditOthers: boolean;
+  lockedByOtherIds?: ReadonlySet<string>;
 }): EraseResult {
   const {
     objects,
@@ -173,14 +175,16 @@ export function eraseDrawingsAtPoint(params: {
     mode,
     currentUserId,
     allowEditOthers,
+    lockedByOtherIds,
   } = params;
 
   let changed = false;
+  const modifiedDrawingIds: string[] = [];
   const deletedDrawingIds: string[] = [];
   const nextObjects: PageObject[] = [];
 
   for (const obj of objects) {
-    if (obj.objectType !== 'drawing' || obj.locked) {
+    if (obj.objectType !== 'drawing' || obj.locked || lockedByOtherIds?.has(obj.id)) {
       nextObjects.push(obj);
       continue;
     }
@@ -231,6 +235,7 @@ export function eraseDrawingsAtPoint(params: {
 
     const rebuilt = rebuildDrawingFromLogicalStrokes(obj, remainingLogicalStrokes);
     if (rebuilt) {
+      modifiedDrawingIds.push(obj.id);
       nextObjects.push(rebuilt);
     } else {
       deletedDrawingIds.push(obj.id);
@@ -240,6 +245,7 @@ export function eraseDrawingsAtPoint(params: {
   return {
     objects: nextObjects,
     changed,
+    modifiedDrawingIds,
     deletedDrawingIds,
   };
 }

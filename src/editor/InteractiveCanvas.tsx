@@ -31,7 +31,9 @@ import {
   Position,
 } from '@/document/types';
 import { pointsToSmoothSvgPath } from '@/drawing/strokeSmoothing';
+import { ElementLockInfo, ElementLocksMap } from '@/services/elementLockService';
 import { TextInteractionState } from '@/store/useEditorStore';
+import { ElementLockIndicators } from './ElementLockOverlays';
 import { InlineTextEditor, InlineTextEditorHandle } from './InlineTextEditor';
 import { SelectionOverlay } from './SelectionOverlay';
 
@@ -45,6 +47,7 @@ interface HitBox {
   rotation: number;
   layerOrder: number;
   locked: boolean;
+  lockedByOther: boolean;
 }
 
 interface InteractiveCanvasProps {
@@ -65,9 +68,16 @@ interface InteractiveCanvasProps {
   remoteLiveStrokes?: RemoteLiveStroke[];
   gesturesEnabled: boolean;
   readOnly?: boolean;
+  isLockingEnabled?: boolean;
+  elementLocks?: ElementLocksMap;
+  currentUserId?: string;
+  heldLockElementId?: string | null;
+  cancelDragSignal?: { elementId: string; seq: number } | null;
   canModifyObject?: (object: PageObject) => boolean;
   canDeleteObject?: (object: PageObject) => boolean;
   onSelectObject: (objectId: string | null) => void;
+  onBeginDragObject?: (objectId: string) => void;
+  onLockedElementTap?: (object: PageObject, lock: ElementLockInfo) => void;
   onDoubleTapObject: (object: PageObject) => void;
   onStartEditingText: (object: PageObject) => void;
   onChangeInlineText: (objectId: string, text: string) => void;
@@ -107,9 +117,16 @@ export function InteractiveCanvas({
   remoteLiveStrokes,
   gesturesEnabled,
   readOnly = false,
+  isLockingEnabled = false,
+  elementLocks,
+  currentUserId = '',
+  heldLockElementId = null,
+  cancelDragSignal = null,
   canModifyObject,
   canDeleteObject,
   onSelectObject,
+  onBeginDragObject,
+  onLockedElementTap,
   onDoubleTapObject,
   onStartEditingText,
   onChangeInlineText,
@@ -197,6 +214,7 @@ export function InteractiveCanvas({
   }, [isTextSelectedSV, selectedIdSV, selectedObject?.objectType, selectedObjectId]);
 
   useEffect(() => {
+    const now = Date.now();
     const sortedDesc = [...page.objects]
       .filter(
         (obj) =>
@@ -205,23 +223,67 @@ export function InteractiveCanvas({
           obj.dimensions.height > 0
       )
       .sort((a, b) => b.layerOrder - a.layerOrder)
-      .map((obj) => ({
-        id: obj.id,
-        objectType: obj.objectType,
-        x: obj.position.x,
-        y: obj.position.y,
-        width: obj.dimensions.width,
-        height: obj.dimensions.height,
-        rotation: obj.rotation,
-        layerOrder: obj.layerOrder,
-        locked: Boolean(
-          readOnly ||
-            obj.locked ||
-            (canModifyObject ? !canModifyObject(obj) : false)
-        ),
-      }));
+      .map((obj) => {
+        const lock = isLockingEnabled ? elementLocks?.[obj.id] : undefined;
+        const lockedByOther = Boolean(
+          lock && lock.userId !== currentUserId && lock.expiresAt > now
+        );
+        return {
+          id: obj.id,
+          objectType: obj.objectType,
+          x: obj.position.x,
+          y: obj.position.y,
+          width: obj.dimensions.width,
+          height: obj.dimensions.height,
+          rotation: obj.rotation,
+          layerOrder: obj.layerOrder,
+          lockedByOther,
+          locked: Boolean(
+            readOnly ||
+              lockedByOther ||
+              obj.locked ||
+              (canModifyObject ? !canModifyObject(obj) : false)
+          ),
+        };
+      });
     hitBoxes.set(sortedDesc);
-  }, [canModifyObject, hitBoxes, page.objects, readOnly]);
+  }, [
+    canModifyObject,
+    currentUserId,
+    elementLocks,
+    hitBoxes,
+    isLockingEnabled,
+    page.objects,
+    readOnly,
+  ]);
+
+  useEffect(() => {
+    if (!cancelDragSignal) return;
+    draggingId.set(null);
+    isInteracting.set(false);
+    const obj = page.objects.find((o) => o.id === cancelDragSignal.elementId);
+    if (obj) {
+      liveX.set(obj.position.x);
+      liveY.set(obj.position.y);
+      liveW.set(obj.dimensions.width);
+      liveH.set(obj.dimensions.height);
+      liveRotation.set(obj.rotation);
+      baseW.set(obj.dimensions.width);
+      baseH.set(obj.dimensions.height);
+    }
+  }, [
+    baseH,
+    baseW,
+    cancelDragSignal,
+    draggingId,
+    isInteracting,
+    liveH,
+    liveRotation,
+    liveW,
+    liveX,
+    liveY,
+    page.objects,
+  ]);
 
   useEffect(() => {
     if (selectedObject && !isInteracting.get()) {
@@ -277,6 +339,40 @@ export function InteractiveCanvas({
     [selectedObjectId]
   );
 
+  const getActiveOtherLock = useCallback(
+    (objectId: string): ElementLockInfo | null => {
+      if (!isLockingEnabled || !elementLocks) return null;
+      const lock = elementLocks[objectId];
+      if (!lock || lock.userId === currentUserId || lock.expiresAt <= Date.now()) {
+        return null;
+      }
+      return lock;
+    },
+    [currentUserId, elementLocks, isLockingEnabled]
+  );
+
+  const handleLockedTapById = useCallback(
+    (objectId: string) => {
+      const hit = page.objects.find((o) => o.id === objectId);
+      const lock = getActiveOtherLock(objectId);
+      if (hit && lock) {
+        onLockedElementTap?.(hit, lock);
+      }
+    },
+    [getActiveOtherLock, onLockedElementTap, page.objects]
+  );
+
+  const handleBeginDrag = useCallback(
+    (objectId: string) => {
+      if (onBeginDragObject) {
+        onBeginDragObject(objectId);
+      } else {
+        onSelectObject(objectId);
+      }
+    },
+    [onBeginDragObject, onSelectObject]
+  );
+
   const handleTapAt = useCallback(
     (screenX: number, screenY: number) => {
       if (readOnly) {
@@ -286,6 +382,16 @@ export function InteractiveCanvas({
       const logicalX = screenX / scale;
       const logicalY = screenY / scale;
       const hit = hitTestPageObjects(page.objects, logicalX, logicalY, 20);
+      const otherLock = hit ? getActiveOtherLock(hit.id) : null;
+      if (hit && otherLock) {
+        lastTapId.set(null);
+        if (textInteractionState === 'editing' && editingTextObjectId) {
+          onFinishEditingText();
+        }
+        onLockedElementTap?.(hit, otherLock);
+        return;
+      }
+
       const isEffectivelyLocked = (obj: PageObject) =>
         Boolean(obj.locked || (canModifyObject ? !canModifyObject(obj) : false));
 
@@ -357,10 +463,12 @@ export function InteractiveCanvas({
     [
       canModifyObject,
       editingTextObjectId,
+      getActiveOtherLock,
       lastTapId,
       lastTapTime,
       onDoubleTapObject,
       onFinishEditingText,
+      onLockedElementTap,
       onSelectObject,
       onStartEditingText,
       page.objects,
@@ -458,6 +566,12 @@ export function InteractiveCanvas({
         return;
       }
 
+      if (target.lockedByOther) {
+        draggingId.set(null);
+        runOnJS(handleLockedTapById)(target.id);
+        return;
+      }
+
       if (target.locked) {
         draggingId.set(null);
         if (currentSelectedId !== target.id) {
@@ -479,7 +593,7 @@ export function InteractiveCanvas({
       baseW.set(target.width);
       baseH.set(target.height);
       if (currentSelectedId !== target.id) {
-        runOnJS(onSelectObject)(target.id);
+        runOnJS(handleBeginDrag)(target.id);
       }
     })
     .onUpdate((e) => {
@@ -926,6 +1040,16 @@ export function InteractiveCanvas({
           onPointerMove={handlePointerMove}
           onPointerUp={(e) => finishOrCancelPointer(e, false)}
           onPointerCancel={(e) => finishOrCancelPointer(e, true)}
+        />
+      ) : null}
+
+      {isLockingEnabled && elementLocks ? (
+        <ElementLockIndicators
+          objects={page.objects}
+          scale={scale}
+          elementLocks={elementLocks}
+          currentUserId={currentUserId}
+          heldElementId={heldLockElementId}
         />
       ) : null}
 

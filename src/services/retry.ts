@@ -8,6 +8,22 @@ export function isUuid(value: string | null | undefined): value is string {
 export interface RetryOptions {
   retries?: number;
   baseDelayMs?: number;
+  shouldRetry?: (error: unknown) => boolean;
+}
+
+function isNonRetryableAuthOrLockError(error: unknown): boolean {
+  const msg =
+    error instanceof Error
+      ? error.message
+      : typeof error === 'string'
+        ? error
+        : '';
+  return (
+    msg.includes('locked by another collaborator') ||
+    msg.includes('Active lock ownership is required') ||
+    msg.includes('row-level security') ||
+    msg.includes('42501')
+  );
 }
 
 /**
@@ -26,7 +42,13 @@ export async function withRetry<T>(
       return await operation();
     } catch (err) {
       lastError = err;
-      if (attempt === retries) break;
+      if (
+        attempt === retries ||
+        isNonRetryableAuthOrLockError(err) ||
+        (options.shouldRetry && !options.shouldRetry(err))
+      ) {
+        break;
+      }
       const delay = baseDelayMs * Math.pow(2, attempt);
       await new Promise((resolve) => setTimeout(resolve, delay));
     }

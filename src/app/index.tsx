@@ -485,8 +485,8 @@ export default function HomeLibraryScreen() {
 
         {/* Friend-based Filter Pills (preserved when shared friends exist) */}
         {activeNavTab === 'journals' &&
-        scope !== 'my' &&
-        categoryTabs.length > 1 ? (
+          scope !== 'my' &&
+          categoryTabs.length > 1 ? (
           <CategoryTabs
             tabs={categoryTabs}
             activeTabId={effectiveTabId}

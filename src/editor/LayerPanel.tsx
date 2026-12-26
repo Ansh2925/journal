@@ -23,6 +23,7 @@ import {
   getObjectsTopToBottom,
 } from '@/document/layers';
 import { LocalAsset, PageObject, PageObjectType } from '@/document/types';
+import { ElementLockInfo, ElementLocksMap } from '@/services/elementLockService';
 import { resolveAssetUri } from '@/storage/assetManager';
 import { DIARY_THEME } from '@/theme/diaryTheme';
 
@@ -35,6 +36,9 @@ interface LayerPanelProps {
   objects: PageObject[];
   selectedObjectId: string | null;
   assetsById: Record<string, LocalAsset>;
+  elementLocks?: ElementLocksMap;
+  currentUserId?: string;
+  onLockedElementTap?: (object: PageObject, lock: ElementLockInfo) => void;
   onClose: () => void;
   onSelectObject: (objectId: string) => void;
   onReorder: (orderedIdsTopToBottom: string[]) => void;
@@ -141,12 +145,14 @@ function DraggableLayerRow({
   index,
   totalCount,
   isSelected,
+  lockedByOther,
   assetsById,
   dragFromIndex,
   dragToIndex,
   dragOffsetY,
   onDropReorder,
   onSelect,
+  onLockedTap,
   onToggleLock,
   onStartRename,
   onDelete,
@@ -155,17 +161,20 @@ function DraggableLayerRow({
   index: number;
   totalCount: number;
   isSelected: boolean;
+  lockedByOther: ElementLockInfo | null;
   assetsById: Record<string, LocalAsset>;
   dragFromIndex: SharedValue<number>;
   dragToIndex: SharedValue<number>;
   dragOffsetY: SharedValue<number>;
   onDropReorder: (fromIdx: number, toIdx: number) => void;
   onSelect: () => void;
+  onLockedTap: () => void;
   onToggleLock: () => void;
   onStartRename: () => void;
   onDelete: () => void;
 }) {
   const dragGesture = Gesture.Pan()
+    .enabled(!lockedByOther)
     .minDistance(2)
     .onStart(() => {
       dragFromIndex.set(index);
@@ -230,19 +239,20 @@ function DraggableLayerRow({
   return (
     <Animated.View style={[styles.rowWrap, animatedRowStyle]}>
       <Pressable
-        onPress={onSelect}
+        onPress={lockedByOther ? onLockedTap : onSelect}
         style={[
           styles.rowCard,
           isSelected && styles.rowCardSelected,
-          object.locked && styles.rowCardLocked,
+          (object.locked || Boolean(lockedByOther)) && styles.rowCardLocked,
+          Boolean(lockedByOther) && styles.rowCardOtherLocked,
         ]}
       >
         <GestureDetector gesture={dragGesture}>
           <Animated.View style={styles.dragGrip}>
             <Ionicons
-              name="reorder-three-outline"
-              size={22}
-              color={DIARY_THEME.inkMuted}
+              name={lockedByOther ? 'lock-closed' : 'reorder-three-outline'}
+              size={lockedByOther ? 16 : 22}
+              color={lockedByOther ? '#A65D43' : DIARY_THEME.inkMuted}
             />
           </Animated.View>
         </GestureDetector>
@@ -257,18 +267,30 @@ function DraggableLayerRow({
             <Text style={styles.rowMetaText}>
               {getTypeLabel(object.objectType)} • Layer {object.layerOrder}
             </Text>
-            {object.locked ? (
+            {lockedByOther ? (
+              <Text numberOfLines={1} style={styles.otherLockedTag}>
+                {lockedByOther.username} editing
+              </Text>
+            ) : object.locked ? (
               <Text style={styles.lockedTag}>Locked</Text>
             ) : null}
           </View>
         </View>
 
         <View style={styles.rowActions}>
-          <Pressable hitSlop={6} onPress={onStartRename} style={styles.rowIconBtn}>
+          <Pressable
+            hitSlop={6}
+            onPress={lockedByOther ? onLockedTap : onStartRename}
+            style={[styles.rowIconBtn, lockedByOther && styles.disabledAction]}
+          >
             <Ionicons name="pencil-outline" size={16} color={DIARY_THEME.inkSecondary} />
           </Pressable>
 
-          <Pressable hitSlop={6} onPress={onToggleLock} style={styles.rowIconBtn}>
+          <Pressable
+            hitSlop={6}
+            onPress={lockedByOther ? onLockedTap : onToggleLock}
+            style={[styles.rowIconBtn, lockedByOther && styles.disabledAction]}
+          >
             <Ionicons
               name={object.locked ? 'lock-closed' : 'lock-open-outline'}
               size={16}
@@ -280,7 +302,11 @@ function DraggableLayerRow({
             />
           </Pressable>
 
-          <Pressable hitSlop={6} onPress={onDelete} style={styles.rowIconBtn}>
+          <Pressable
+            hitSlop={6}
+            onPress={lockedByOther ? onLockedTap : onDelete}
+            style={[styles.rowIconBtn, lockedByOther && styles.disabledAction]}
+          >
             <Ionicons name="trash-outline" size={16} color={DIARY_THEME.accentDanger} />
           </Pressable>
         </View>
@@ -294,6 +320,9 @@ export function LayerPanel({
   objects,
   selectedObjectId,
   assetsById,
+  elementLocks,
+  currentUserId = '',
+  onLockedElementTap,
   onClose,
   onSelectObject,
   onReorder,
@@ -419,27 +448,38 @@ export function LayerPanel({
               contentContainerStyle={styles.listContent}
               showsVerticalScrollIndicator={false}
             >
-              {orderedTopToBottom.map((obj, idx) => (
-                <DraggableLayerRow
-                  key={obj.id}
-                  object={obj}
-                  index={idx}
-                  totalCount={orderedTopToBottom.length}
-                  isSelected={obj.id === selectedObjectId}
-                  assetsById={assetsById}
-                  dragFromIndex={dragFromIndex}
-                  dragToIndex={dragToIndex}
-                  dragOffsetY={dragOffsetY}
-                  onDropReorder={handleDropReorder}
-                  onSelect={() => {
-                    onSelectObject(obj.id);
-                    onClose();
-                  }}
-                  onToggleLock={() => onToggleLock(obj.id)}
-                  onStartRename={() => startRename(obj)}
-                  onDelete={() => onDelete(obj.id)}
-                />
-              ))}
+              {orderedTopToBottom.map((obj, idx) => {
+                const lock = elementLocks?.[obj.id];
+                const lockedByOther =
+                  lock && lock.userId !== currentUserId ? lock : null;
+                return (
+                  <DraggableLayerRow
+                    key={obj.id}
+                    object={obj}
+                    index={idx}
+                    totalCount={orderedTopToBottom.length}
+                    isSelected={obj.id === selectedObjectId}
+                    lockedByOther={lockedByOther}
+                    assetsById={assetsById}
+                    dragFromIndex={dragFromIndex}
+                    dragToIndex={dragToIndex}
+                    dragOffsetY={dragOffsetY}
+                    onDropReorder={handleDropReorder}
+                    onLockedTap={() => {
+                      if (lockedByOther) {
+                        onLockedElementTap?.(obj, lockedByOther);
+                      }
+                    }}
+                    onSelect={() => {
+                      onSelectObject(obj.id);
+                      onClose();
+                    }}
+                    onToggleLock={() => onToggleLock(obj.id)}
+                    onStartRename={() => startRename(obj)}
+                    onDelete={() => onDelete(obj.id)}
+                  />
+                );
+              })}
             </ScrollView>
           )}
         </Pressable>
@@ -575,6 +615,23 @@ const styles = StyleSheet.create({
   },
   rowCardLocked: {
     opacity: 0.92,
+  },
+  rowCardOtherLocked: {
+    borderColor: '#E5BFA8',
+    backgroundColor: '#FDF6F2',
+  },
+  otherLockedTag: {
+    fontSize: 10,
+    fontWeight: '700',
+    color: '#A65D43',
+    backgroundColor: '#FBEAE4',
+    paddingHorizontal: 6,
+    paddingVertical: 1,
+    borderRadius: 6,
+    maxWidth: 110,
+  },
+  disabledAction: {
+    opacity: 0.35,
   },
   dragGrip: {
     width: 28,

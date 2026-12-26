@@ -272,3 +272,15 @@ export async function deleteElementRemote(elementId: string): Promise<void> {
   const { error } = await client.from('elements').delete().eq('id', elementId);
   if (error) throw new Error(error.message);
 }
+
+export async function upsertSingleElementRemote(
+  pageId: string,
+  object: PageObject,
+  currentUserId: string | null
+): Promise<void> {
+  if (!isUuid(pageId) || !isUuid(object.id)) return;
+  const client = requireSupabase();
+  const row = pageObjectToDbRow(object, pageId, currentUserId);
+  const { error } = await client.from('elements').upsert(row);
+  if (error) throw new Error(error.message);
+}

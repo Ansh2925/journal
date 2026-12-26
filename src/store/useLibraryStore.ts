@@ -15,6 +15,7 @@ import {
   UserProfile,
 } from '@/document/types';
 import { isSupabaseConfigured } from '@/lib/supabase';
+import { releaseMyJournalElementLocksRemote } from '@/services/elementLockService';
 import {
   createJournalRemote,
   deleteJournalRemote,
@@ -480,6 +481,7 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
     const target = get().journals.find((j) => j.id === journalId);
     if (!target || !target.isSharedWithMe) return;
     if (isSupabaseConfigured()) {
+      await releaseMyJournalElementLocksRemote(journalId).catch(() => 0);
       await removeJournalMemberRemote(journalId, get().userProfile.id);
     }
     await deleteJournal(journalId);

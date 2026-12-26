@@ -79,6 +79,7 @@ import {
   STROKE_THICKNESS_PRESETS,
 } from '@/drawing/tools';
 import { ContextualObjectBar } from '@/editor/ContextualObjectBar';
+import { ElementLockToast } from '@/editor/ElementLockOverlays';
 import { DrawingToolbar } from '@/editor/drawing/DrawingToolbar';
 import { InlineTextEditorHandle } from '@/editor/InlineTextEditor';
 import { InteractiveCanvas } from '@/editor/InteractiveCanvas';
@@ -91,10 +92,16 @@ import {
   resolveNativeFontStyleProps,
   useAppFonts,
 } from '@/fonts/fontRegistry';
+import { useElementLocks } from '@/hooks/useElementLocks';
 import { useJournalEditorSync } from '@/hooks/useJournalEditorSync';
 import { useKeyboardInset } from '@/hooks/useKeyboardInset';
+import {
+  acquireElementLockRemote,
+  releaseElementLockRemote,
+} from '@/services/elementLockService';
 import { subscribeCollaborationRealtime } from '@/services/realtimeService';
 import { buildPhotoStoragePath } from '@/storage/assetManager';
+import { useAuthStore } from '@/store/useAuthStore';
 import { useEditorStore } from '@/store/useEditorStore';
 import { useLibraryStore } from '@/store/useLibraryStore';
 import { DIARY_THEME } from '@/theme/diaryTheme';
@@ -159,7 +166,14 @@ export default function JournalPageEditorScreen() {
   const commitSave = useEditorStore((state) => state.commitSave);
   const flushDraft = useEditorStore((state) => state.flushDraft);
   const closeEditor = useEditorStore((state) => state.closeEditor);
+  const syncObjectImmediately = useEditorStore(
+    (state) => state.syncObjectImmediately
+  );
+  const discardPendingElementSync = useEditorStore(
+    (state) => state.discardPendingElementSync
+  );
 
+  const authUser = useAuthStore((state) => state.user);
   const assets = useLibraryStore((state) => state.assets);
   const pagesByJournal = useLibraryStore((state) => state.pagesByJournal);
   const userProfile = useLibraryStore((state) => state.userProfile);
@@ -234,6 +248,201 @@ export default function JournalPageEditorScreen() {
 
   useJournalEditorSync(pageId, currentUserId);
   const [isDrawingMode, setIsDrawingMode] = useState(false);
+  const [cancelDragSignal, setCancelDragSignal] = useState<{
+    elementId: string;
+    seq: number;
+  } | null>(null);
+  const cancelDragSeqRef = useRef(0);
+  const selectionSeqRef = useRef(0);
+
+  const handleLockLost = useCallback(
+    (lostElementId: string) => {
+      if (useEditorStore.getState().editingTextObjectId === lostElementId) {
+        finishEditingText({ preserveSelection: false });
+        Keyboard.dismiss();
+      }
+      if (useEditorStore.getState().selectedObjectId === lostElementId) {
+        selectObject(null);
+      }
+      discardPendingElementSync(lostElementId);
+      setCancelDragSignal({
+        elementId: lostElementId,
+        seq: ++cancelDragSeqRef.current,
+      });
+    },
+    [discardPendingElementSync, finishEditingText, selectObject]
+  );
+
+  const {
+    isLockingEnabled,
+    elementLocks,
+    heldElementId,
+    lockWarning,
+    dismissWarning,
+    getLockByOther,
+    isLockedByMe,
+    notifyLockedByOther,
+    acquireLock,
+    releaseLock,
+    releaseAllLocks,
+  } = useElementLocks({
+    journalId: activePage?.journalId,
+    pageId,
+    journal: parentJournal,
+    currentUserId,
+    currentUserName: authUser?.fullName || userProfile.displayName,
+    currentUserAvatarUrl: authUser?.avatarUri || userProfile.avatarUri,
+    onLockLost: handleLockLost,
+  });
+
+  const lockedByOtherIds = useMemo(() => {
+    const set = new Set<string>();
+    for (const [id, lock] of Object.entries(elementLocks)) {
+      if (lock.userId !== currentUserId) {
+        set.add(id);
+      }
+    }
+    return set;
+  }, [currentUserId, elementLocks]);
+
+  const addOwnedObjectAndLock = useCallback(
+    (obj: PageObject, options?: { startEditing?: boolean }) => {
+      if (isViewerRole) return;
+      addOwnedObject(obj);
+      if (options?.startEditing) {
+        startEditingText(obj.id);
+      }
+      if (isLockingEnabled) {
+        void acquireLock(obj.id, {
+          ensureElementSynced: () => syncObjectImmediately(obj.id),
+        });
+      }
+    },
+    [
+      acquireLock,
+      addOwnedObject,
+      isLockingEnabled,
+      isViewerRole,
+      startEditingText,
+      syncObjectImmediately,
+    ]
+  );
+
+  const handleSelectObjectWithLock = useCallback(
+    async (objectId: string | null) => {
+      const seq = ++selectionSeqRef.current;
+      if (!objectId) {
+        selectObject(null);
+        await releaseLock();
+        return;
+      }
+
+      const otherLock = getLockByOther(objectId);
+      if (otherLock) {
+        notifyLockedByOther(otherLock);
+        return;
+      }
+
+      if (!isLockingEnabled) {
+        selectObject(objectId);
+        return;
+      }
+
+      const outcome = await acquireLock(objectId);
+      if (selectionSeqRef.current !== seq) return;
+      if (outcome.acquired) {
+        selectObject(objectId);
+      }
+    },
+    [acquireLock, getLockByOther, isLockingEnabled, notifyLockedByOther, releaseLock, selectObject]
+  );
+
+  const handleBeginDragObject = useCallback(
+    (objectId: string) => {
+      const seq = ++selectionSeqRef.current;
+      const otherLock = getLockByOther(objectId);
+      if (otherLock) {
+        notifyLockedByOther(otherLock);
+        setCancelDragSignal({
+          elementId: objectId,
+          seq: ++cancelDragSeqRef.current,
+        });
+        return;
+      }
+
+      selectObject(objectId);
+      if (!isLockingEnabled) return;
+
+      void acquireLock(objectId).then((outcome) => {
+        if (!outcome.acquired) {
+          setCancelDragSignal({
+            elementId: objectId,
+            seq: ++cancelDragSeqRef.current,
+          });
+          if (useEditorStore.getState().selectedObjectId === objectId) {
+            selectObject(null);
+          }
+        } else if (selectionSeqRef.current !== seq) {
+          // A newer selection replaced this drag target while acquire was in flight
+          const latestSelected = useEditorStore.getState().selectedObjectId;
+          if (!latestSelected) {
+            void releaseLock(objectId);
+          }
+        }
+      });
+    },
+    [acquireLock, getLockByOther, isLockingEnabled, notifyLockedByOther, releaseLock, selectObject]
+  );
+
+  const handleCommitTransformWithLock = useCallback(
+    async (
+      id: string,
+      transform: { position: { x: number; y: number }; dimensions: { width: number; height: number }; rotation: number }
+    ) => {
+      const currentPage = useEditorStore.getState().activePage;
+      const obj = currentPage?.objects.find((o) => o.id === id);
+      if (!obj || !canModifyObject(obj)) return;
+
+      const otherLock = getLockByOther(id);
+      if (otherLock) {
+        notifyLockedByOther(otherLock);
+        setCancelDragSignal({
+          elementId: id,
+          seq: ++cancelDragSeqRef.current,
+        });
+        if (useEditorStore.getState().selectedObjectId === id) {
+          selectObject(null);
+        }
+        return;
+      }
+
+      if (isLockingEnabled && !isLockedByMe(id)) {
+        const outcome = await acquireLock(id);
+        if (!outcome.acquired) {
+          setCancelDragSignal({
+            elementId: id,
+            seq: ++cancelDragSeqRef.current,
+          });
+          if (useEditorStore.getState().selectedObjectId === id) {
+            selectObject(null);
+          }
+          return;
+        }
+      }
+
+      updateObjectTransform(id, transform);
+    },
+    [
+      acquireLock,
+      canModifyObject,
+      getLockByOther,
+      isLockedByMe,
+      isLockingEnabled,
+      notifyLockedByOther,
+      selectObject,
+      updateObjectTransform,
+    ]
+  );
 
   // Sync membership/role changes live and kick removed members gracefully
   useEffect(() => {
@@ -250,12 +459,13 @@ export default function JournalPageEditorScreen() {
           } else if (refreshed.currentUserRole === 'viewer' || refreshed.permissions?.canEdit === false) {
             finishEditingText({ preserveSelection: false });
             selectObject(null);
+            void releaseAllLocks();
             setIsDrawingMode(false);
           }
         });
       },
     });
-  }, [activePage?.journalId, currentUserId, finishEditingText, refreshJournal, selectObject]);
+  }, [activePage?.journalId, currentUserId, finishEditingText, refreshJournal, releaseAllLocks, selectObject]);
   const [drawTool, setDrawTool] = useState<DrawingToolType>('ballpoint');
   const [isEraserActive, setIsEraserActive] = useState(false);
   const [eraserMode, setEraserMode] = useState<EraserMode>('stroke');
@@ -678,6 +888,7 @@ export default function JournalPageEditorScreen() {
     finishEditingText({ preserveSelection: true });
     Keyboard.dismiss();
     const journalId = activePage?.journalId;
+    await releaseAllLocks();
     await closeEditor();
     if (journalId) {
       await loadJournalPages(journalId);
@@ -698,6 +909,7 @@ export default function JournalPageEditorScreen() {
     finishEditingText({ preserveSelection: false });
     Keyboard.dismiss();
     selectObject(null);
+    void releaseLock();
     setActiveToolSheet('none');
     setIsEraserActive(false);
     if (
@@ -769,11 +981,26 @@ export default function JournalPageEditorScreen() {
     [currentUserId, drawColor, drawStrokeWidth, drawTool]
   );
 
+  const erasedLockedIdsRef = useRef<Set<string>>(new Set());
+
   const handleEraseAtPoint = useCallback(
     (logicalX: number, logicalY: number) => {
       const currentPage = useEditorStore.getState().activePage;
       if (!currentPage) return;
       const eraseRadius = Math.max(14, drawStrokeWidth * 2.2);
+      if (isLockingEnabled) {
+        for (const obj of currentPage.objects) {
+          if (
+            obj.objectType === 'drawing' &&
+            !obj.locked &&
+            !lockedByOtherIds.has(obj.id) &&
+            !erasedLockedIdsRef.current.has(obj.id)
+          ) {
+            erasedLockedIdsRef.current.add(obj.id);
+            void acquireElementLockRemote(currentPage.journalId, obj.id);
+          }
+        }
+      }
       applyEraserStep({
         pageId: currentPage.id,
         logicalX,
@@ -782,6 +1009,7 @@ export default function JournalPageEditorScreen() {
         mode: eraserMode,
         userId: currentUserId,
         allowEditOthers: allowEditOtherUsersDrawings,
+        lockedByOtherIds,
         onCheckpointBeforeErase: () => {
           if (!eraserCheckpointRef.current) {
             commitHistoryCheckpoint();
@@ -796,29 +1024,62 @@ export default function JournalPageEditorScreen() {
       currentUserId,
       drawStrokeWidth,
       eraserMode,
+      isLockingEnabled,
+      lockedByOtherIds,
     ]
   );
 
   const handleEraseStart = useCallback(
     (logicalX: number, logicalY: number) => {
       eraserCheckpointRef.current = false;
+      erasedLockedIdsRef.current.clear();
       handleEraseAtPoint(logicalX, logicalY);
     },
     [handleEraseAtPoint]
   );
 
+  const activeJournalId = activePage?.journalId;
   const handleEraseEnd = useCallback(() => {
     eraserCheckpointRef.current = false;
-  }, []);
+    if (isLockingEnabled && activeJournalId && erasedLockedIdsRef.current.size > 0) {
+      for (const id of erasedLockedIdsRef.current) {
+        void releaseElementLockRemote(activeJournalId, id);
+      }
+      erasedLockedIdsRef.current.clear();
+    }
+  }, [activeJournalId, isLockingEnabled]);
 
-  const handleClearDrawings = useCallback(() => {
+  const handleClearDrawings = useCallback(async () => {
     if (!activePage) return;
+    if (isLockingEnabled) {
+      const targetDrawings = activePage.objects.filter(
+        (obj) =>
+          obj.objectType === 'drawing' &&
+          !obj.locked &&
+          !lockedByOtherIds.has(obj.id) &&
+          (allowEditOtherUsersDrawings ||
+            !obj.content.userId ||
+            obj.content.userId === currentUserId)
+      );
+      await Promise.all(
+        targetDrawings.map((obj) =>
+          acquireElementLockRemote(activePage.journalId, obj.id).catch(() => null)
+        )
+      );
+    }
     clearAllUserDrawings({
       pageId: activePage.id,
       userId: currentUserId,
       allowEditOthers: allowEditOtherUsersDrawings,
+      lockedByOtherIds,
     });
-  }, [activePage, allowEditOtherUsersDrawings, currentUserId]);
+  }, [
+    activePage,
+    allowEditOtherUsersDrawings,
+    currentUserId,
+    isLockingEnabled,
+    lockedByOtherIds,
+  ]);
 
   const handleDrawingUndo = useCallback(() => {
     undo();
@@ -852,27 +1113,38 @@ export default function JournalPageEditorScreen() {
           ? '#FBF6EE'
           : INK_COLOR_PALETTE[0],
     });
-    addOwnedObject(created);
-    startEditingText(created.id);
+    addOwnedObjectAndLock(created, { startEditing: true });
   }
 
   const handleStartEditingText = useCallback(
-    (obj: PageObject) => {
+    async (obj: PageObject) => {
       if (obj.objectType !== 'text' || obj.locked) return;
+      const otherLock = getLockByOther(obj.id);
+      if (otherLock) {
+        notifyLockedByOther(otherLock);
+        return;
+      }
+      if (isLockingEnabled && !isLockedByMe(obj.id)) {
+        const outcome = await acquireLock(obj.id);
+        if (!outcome.acquired) return;
+      }
       startEditingText(obj.id);
     },
-    [startEditingText]
+    [acquireLock, getLockByOther, isLockedByMe, isLockingEnabled, notifyLockedByOther, startEditingText]
   );
 
   const handleChangeInlineText = useCallback(
     (objectId: string, nextText: string) => {
+      if (isLockingEnabled && !isLockedByMe(objectId)) {
+        return;
+      }
       updateObjectSilent(objectId, (obj) =>
         obj.objectType === 'text'
           ? { ...obj, content: { ...obj.content, text: nextText } }
           : obj
       );
     },
-    [updateObjectSilent]
+    [isLockedByMe, isLockingEnabled, updateObjectSilent]
   );
 
   const handleFinishEditingText = useCallback(() => {
@@ -892,13 +1164,30 @@ export default function JournalPageEditorScreen() {
   const handleUpdateSelectedTextContent = useCallback(
     (patch: Partial<TextObjectContent>) => {
       if (!selectedObject || selectedObject.objectType !== 'text') return;
+      const otherLock = getLockByOther(selectedObject.id);
+      if (otherLock) {
+        notifyLockedByOther(otherLock);
+        return;
+      }
+      if (isLockingEnabled && !isLockedByMe(selectedObject.id)) {
+        void acquireLock(selectedObject.id).then((outcome) => {
+          if (outcome.acquired) {
+            updateObject(selectedObject.id, (obj) =>
+              obj.objectType === 'text'
+                ? { ...obj, content: { ...obj.content, ...patch } }
+                : obj
+            );
+          }
+        });
+        return;
+      }
       updateObject(selectedObject.id, (obj) =>
         obj.objectType === 'text'
           ? { ...obj, content: { ...obj.content, ...patch } }
           : obj
       );
     },
-    [selectedObject, updateObject]
+    [acquireLock, getLockByOther, isLockedByMe, isLockingEnabled, notifyLockedByOther, selectedObject, updateObject]
   );
 
   function openNewStickyNoteModal() {
@@ -914,11 +1203,22 @@ export default function JournalPageEditorScreen() {
     setTextModalOpen(true);
   }
 
-  function openEditForObject(obj: PageObject) {
+  async function openEditForObject(obj: PageObject) {
     if (obj.objectType === 'text') {
-      handleStartEditingText(obj);
+      await handleStartEditingText(obj);
       return;
     }
+    const otherLock = getLockByOther(obj.id);
+    if (otherLock) {
+      notifyLockedByOther(otherLock);
+      return;
+    }
+    if (isLockingEnabled && !isLockedByMe(obj.id)) {
+      const outcome = await acquireLock(obj.id);
+      if (!outcome.acquired) return;
+      selectObject(obj.id);
+    }
+
     if (obj.objectType === 'sticky_note') {
       setComposerMode('sticky_note');
       setEditingObjectId(obj.id);
@@ -947,6 +1247,16 @@ export default function JournalPageEditorScreen() {
     }
 
     if (editingObjectId) {
+      const otherLock = getLockByOther(editingObjectId);
+      if (otherLock) {
+        notifyLockedByOther(otherLock);
+        setTextModalOpen(false);
+        return;
+      }
+      if (isLockingEnabled && !isLockedByMe(editingObjectId)) {
+        setTextModalOpen(false);
+        return;
+      }
       updateObject(editingObjectId, (obj) => {
         if (obj.objectType === 'sticky_note') {
           return {
@@ -972,7 +1282,7 @@ export default function JournalPageEditorScreen() {
         return obj;
       });
     } else if (composerMode === 'sticky_note') {
-      addOwnedObject(
+      addOwnedObjectAndLock(
         createStickyNoteObject(activePage.objects.length + 1, {
           text: trimmed,
           noteColor: draftNoteColor,
@@ -1013,7 +1323,7 @@ export default function JournalPageEditorScreen() {
       mimeType: picked.mimeType ?? 'image/jpeg',
     });
 
-    addOwnedObject(
+    addOwnedObjectAndLock(
       createPhotoObject(
         localAsset.id,
         localAsset.width,
@@ -1032,6 +1342,12 @@ export default function JournalPageEditorScreen() {
 
   function nudgeSelected(dx: number, dy: number) {
     if (!selectedObject || selectedObject.locked) return;
+    const otherLock = getLockByOther(selectedObject.id);
+    if (otherLock) {
+      notifyLockedByOther(otherLock);
+      return;
+    }
+    if (isLockingEnabled && !isLockedByMe(selectedObject.id)) return;
     updateObject(selectedObject.id, (obj) => ({
       ...obj,
       position: {
@@ -1049,12 +1365,241 @@ export default function JournalPageEditorScreen() {
 
   function handleCyclePhotoFrame(nextFrame: PhotoFrameStyle) {
     if (!selectedObject || selectedObject.objectType !== 'photo') return;
+    const otherLock = getLockByOther(selectedObject.id);
+    if (otherLock) {
+      notifyLockedByOther(otherLock);
+      return;
+    }
+    if (isLockingEnabled && !isLockedByMe(selectedObject.id)) return;
     updateObject(selectedObject.id, (obj) =>
       obj.objectType === 'photo'
         ? { ...obj, content: { ...obj.content, frameStyle: nextFrame } }
         : obj
     );
   }
+
+  const handleDeleteObjectWithLock = useCallback(
+    async (id: string) => {
+      const obj = activePage?.objects.find((o) => o.id === id);
+      if (!obj || !canDeleteObject(obj)) return;
+      const otherLock = getLockByOther(id);
+      if (otherLock) {
+        notifyLockedByOther(otherLock);
+        return;
+      }
+      if (isLockingEnabled && !isLockedByMe(id)) {
+        const outcome = await acquireLock(id);
+        if (!outcome.acquired) return;
+      }
+      deleteObject(id);
+      if (heldElementId === id) {
+        void releaseLock(id);
+      }
+    },
+    [
+      acquireLock,
+      activePage?.objects,
+      canDeleteObject,
+      deleteObject,
+      getLockByOther,
+      heldElementId,
+      isLockedByMe,
+      isLockingEnabled,
+      notifyLockedByOther,
+      releaseLock,
+    ]
+  );
+
+  const handleToggleLockObjectWithCollabLock = useCallback(
+    async (id: string) => {
+      const obj = activePage?.objects.find((o) => o.id === id);
+      if (!obj || !canModifyObject(obj)) return;
+      const otherLock = getLockByOther(id);
+      if (otherLock) {
+        notifyLockedByOther(otherLock);
+        return;
+      }
+      if (isLockingEnabled && !isLockedByMe(id)) {
+        const outcome = await acquireLock(id);
+        if (!outcome.acquired) return;
+      }
+      toggleLockObject(id);
+    },
+    [
+      acquireLock,
+      activePage?.objects,
+      canModifyObject,
+      getLockByOther,
+      isLockedByMe,
+      isLockingEnabled,
+      notifyLockedByOther,
+      toggleLockObject,
+    ]
+  );
+
+  const handleRenameObjectWithLock = useCallback(
+    async (id: string, name: string) => {
+      const obj = activePage?.objects.find((o) => o.id === id);
+      if (!obj || !canModifyObject(obj)) return;
+      const otherLock = getLockByOther(id);
+      if (otherLock) {
+        notifyLockedByOther(otherLock);
+        return;
+      }
+      if (isLockingEnabled && !isLockedByMe(id)) {
+        const outcome = await acquireLock(id);
+        if (!outcome.acquired) return;
+      }
+      renameObject(id, name);
+    },
+    [
+      acquireLock,
+      activePage?.objects,
+      canModifyObject,
+      getLockByOther,
+      isLockedByMe,
+      isLockingEnabled,
+      notifyLockedByOther,
+      renameObject,
+    ]
+  );
+
+  const handleDuplicateSelectedWithLock = useCallback(async () => {
+    if (!selectedObject) return;
+    const otherLock = getLockByOther(selectedObject.id);
+    if (otherLock) {
+      notifyLockedByOther(otherLock);
+      return;
+    }
+    if (isLockingEnabled && !isLockedByMe(selectedObject.id)) {
+      const outcome = await acquireLock(selectedObject.id);
+      if (!outcome.acquired) return;
+    }
+    duplicateObject(selectedObject.id);
+    const createdId = useEditorStore.getState().selectedObjectId;
+    if (createdId && createdId !== selectedObject.id && isLockingEnabled) {
+      void acquireLock(createdId, {
+        ensureElementSynced: () => syncObjectImmediately(createdId),
+      });
+    }
+  }, [
+    acquireLock,
+    duplicateObject,
+    getLockByOther,
+    isLockedByMe,
+    isLockingEnabled,
+    notifyLockedByOther,
+    selectedObject,
+    syncObjectImmediately,
+  ]);
+
+  const checkReorderConflict = useCallback(
+    (idsToCheck: string[]): boolean => {
+      if (!isLockingEnabled) return false;
+      for (const id of idsToCheck) {
+        const otherLock = getLockByOther(id);
+        if (otherLock) {
+          notifyLockedByOther(otherLock);
+          return true;
+        }
+      }
+      return false;
+    },
+    [getLockByOther, isLockingEnabled, notifyLockedByOther]
+  );
+
+  const handleLayerOrderAction = useCallback(
+    async (
+      id: string,
+      kind: 'forward' | 'backward' | 'front' | 'back'
+    ) => {
+      if (!activePage) return;
+      const otherLock = getLockByOther(id);
+      if (otherLock) {
+        notifyLockedByOther(otherLock);
+        return;
+      }
+      const sorted = [...activePage.objects].sort(
+        (a, b) => a.layerOrder - b.layerOrder
+      );
+      const idx = sorted.findIndex((o) => o.id === id);
+      if (idx === -1) return;
+
+      const affectedIds =
+        kind === 'forward' && idx < sorted.length - 1
+          ? [sorted[idx + 1].id]
+          : kind === 'backward' && idx > 0
+            ? [sorted[idx - 1].id]
+            : kind === 'front'
+              ? sorted.slice(idx + 1).map((o) => o.id)
+              : kind === 'back'
+                ? sorted.slice(0, idx).map((o) => o.id)
+                : [];
+      if (checkReorderConflict(affectedIds)) return;
+
+      if (isLockingEnabled && !isLockedByMe(id)) {
+        const outcome = await acquireLock(id);
+        if (!outcome.acquired) return;
+      }
+      if (kind === 'forward') bringForward(id);
+      else if (kind === 'backward') sendBackward(id);
+      else if (kind === 'front') bringToFront(id);
+      else sendToBack(id);
+    },
+    [
+      acquireLock,
+      activePage,
+      bringForward,
+      bringToFront,
+      checkReorderConflict,
+      getLockByOther,
+      isLockedByMe,
+      isLockingEnabled,
+      notifyLockedByOther,
+      sendBackward,
+      sendToBack,
+    ]
+  );
+
+  const handleReorderObjectsWithLock = useCallback(
+    (orderedIdsTopToBottom: string[]) => {
+      if (!activePage) return;
+      const currentTopToBottom = [...activePage.objects]
+        .sort((a, b) => b.layerOrder - a.layerOrder)
+        .map((o) => o.id);
+      const movedIds = orderedIdsTopToBottom.filter(
+        (id, idx) => currentTopToBottom[idx] !== id
+      );
+      if (checkReorderConflict(movedIds)) return;
+      reorderObjects(orderedIdsTopToBottom);
+    },
+    [activePage, checkReorderConflict, reorderObjects]
+  );
+
+  const handleApplyTemplateWithLock = useCallback(
+    (templateId: string) => {
+      if (!activePage) return;
+      if (isLockingEnabled) {
+        for (const obj of activePage.objects) {
+          const otherLock = getLockByOther(obj.id);
+          if (otherLock) {
+            notifyLockedByOther(otherLock);
+            return;
+          }
+        }
+      }
+      void releaseLock();
+      applyTemplate(templateId);
+    },
+    [
+      activePage,
+      applyTemplate,
+      getLockByOther,
+      isLockingEnabled,
+      notifyLockedByOther,
+      releaseLock,
+    ]
+  );
 
   if (!fontsReady || isLoading || !activePage) {
     return (
@@ -1201,7 +1746,7 @@ export default function JournalPageEditorScreen() {
                 if (textInteractionState === 'editing') {
                   handleFinishEditingText();
                 } else if (selectedObjectId) {
-                  selectObject(null);
+                  void handleSelectObjectWithLock(null);
                 }
               }}
             />
@@ -1225,31 +1770,36 @@ export default function JournalPageEditorScreen() {
                 remoteLiveStrokes={remoteLiveStrokes}
                 gesturesEnabled={!textModalOpen && activeToolSheet === 'none'}
                 readOnly={isViewerRole}
+                isLockingEnabled={isLockingEnabled}
+                elementLocks={elementLocks}
+                currentUserId={currentUserId}
+                heldLockElementId={heldElementId}
+                cancelDragSignal={cancelDragSignal}
                 canModifyObject={canModifyObject}
                 canDeleteObject={canDeleteObject}
-                onSelectObject={selectObject}
+                onSelectObject={(id) => {
+                  void handleSelectObjectWithLock(id);
+                }}
+                onBeginDragObject={handleBeginDragObject}
+                onLockedElementTap={(_obj, lock) => {
+                  notifyLockedByOther(lock);
+                }}
                 onDoubleTapObject={(obj) => {
-                  if (canModifyObject(obj)) openEditForObject(obj);
+                  if (canModifyObject(obj)) void openEditForObject(obj);
                 }}
                 onStartEditingText={(obj) => {
-                  if (canModifyObject(obj)) handleStartEditingText(obj);
+                  if (canModifyObject(obj)) void handleStartEditingText(obj);
                 }}
                 onChangeInlineText={handleChangeInlineText}
                 onFinishEditingText={handleFinishEditingText}
                 onCommitTransform={(id, transform) => {
-                  const obj = activePage.objects.find((o) => o.id === id);
-                  if (obj && !canModifyObject(obj)) return;
-                  updateObjectTransform(id, transform);
+                  void handleCommitTransformWithLock(id, transform);
                 }}
                 onDeleteObject={(id) => {
-                  const obj = activePage.objects.find((o) => o.id === id);
-                  if (obj && !canDeleteObject(obj)) return;
-                  deleteObject(id);
+                  void handleDeleteObjectWithLock(id);
                 }}
                 onToggleLockObject={(id) => {
-                  const obj = activePage.objects.find((o) => o.id === id);
-                  if (obj && !canModifyObject(obj)) return;
-                  toggleLockObject(id);
+                  void handleToggleLockObjectWithCollabLock(id);
                 }}
                 onStrokeStart={handleStrokeStart}
                 onStrokeProgress={handleStrokeProgress}
@@ -1259,6 +1809,11 @@ export default function JournalPageEditorScreen() {
                 onEraseEnd={handleEraseEnd}
               />
             </Animated.View>
+
+            <ElementLockToast
+              warning={lockWarning}
+              onDismiss={dismissWarning}
+            />
           </View>
         </GestureDetector>
 
@@ -1268,11 +1823,19 @@ export default function JournalPageEditorScreen() {
             object={selectedObject}
             overlappingCount={overlappingCount}
             // onEdit={openEditForObject}
-            onDuplicate={() => duplicateObject(selectedObject.id)}
-            onBringForward={() => bringForward(selectedObject.id)}
-            onSendBackward={() => sendBackward(selectedObject.id)}
-            onBringToFront={() => bringToFront(selectedObject.id)}
-            onSendToBack={() => sendToBack(selectedObject.id)}
+            onDuplicate={() => void handleDuplicateSelectedWithLock()}
+            onBringForward={() =>
+              void handleLayerOrderAction(selectedObject.id, 'forward')
+            }
+            onSendBackward={() =>
+              void handleLayerOrderAction(selectedObject.id, 'backward')
+            }
+            onBringToFront={() =>
+              void handleLayerOrderAction(selectedObject.id, 'front')
+            }
+            onSendToBack={() =>
+              void handleLayerOrderAction(selectedObject.id, 'back')
+            }
             // onToggleLock={() => toggleLockObject(selectedObject.id)}
             onCycleOverlap={cycleOverlappingSelection}
             onOpenLayers={() => setActiveToolSheet('layers')}
@@ -1295,7 +1858,7 @@ export default function JournalPageEditorScreen() {
               isKeyboardOpen={isKeyboardOpen}
               isEditingText={textInteractionState === 'editing'}
               onUpdateContent={handleUpdateSelectedTextContent}
-              onStartEditing={() => handleStartEditingText(selectedObject)}
+              onStartEditing={() => void handleStartEditingText(selectedObject)}
               onDoneEditing={handleFinishEditingText}
               onPreserveFocus={handlePreserveTextFocus}
             />
@@ -1409,7 +1972,7 @@ export default function JournalPageEditorScreen() {
             <StickerBrowser
               onClose={() => setActiveToolSheet('none')}
               onSelectSticker={(sticker) => {
-                addOwnedObject(
+                addOwnedObjectAndLock(
                   createStickerObject(sticker.id, activePage.objects.length + 1, {
                     centerX: activePage.dimensions.width / 2,
                     centerY: activePage.dimensions.height / 2,
@@ -1428,14 +1991,29 @@ export default function JournalPageEditorScreen() {
           objects={activePage.objects}
           selectedObjectId={selectedObjectId}
           assetsById={assetsById}
+          elementLocks={elementLocks}
+          currentUserId={currentUserId}
+          onLockedElementTap={(_obj, lock) => notifyLockedByOther(lock)}
           onClose={() => setActiveToolSheet('none')}
-          onSelectObject={selectObject}
-          onReorder={reorderObjects}
-          onToggleLock={toggleLockObject}
-          onRename={renameObject}
-          onBringToFront={bringToFront}
-          onSendToBack={sendToBack}
-          onDelete={deleteObject}
+          onSelectObject={(id) => {
+            void handleSelectObjectWithLock(id);
+          }}
+          onReorder={handleReorderObjectsWithLock}
+          onToggleLock={(id) => {
+            void handleToggleLockObjectWithCollabLock(id);
+          }}
+          onRename={(id, name) => {
+            void handleRenameObjectWithLock(id, name);
+          }}
+          onBringToFront={(id) => {
+            void handleLayerOrderAction(id, 'front');
+          }}
+          onSendToBack={(id) => {
+            void handleLayerOrderAction(id, 'back');
+          }}
+          onDelete={(id) => {
+            void handleDeleteObjectWithLock(id);
+          }}
         />
 
         {/* Decorative elements sheet */}
@@ -1456,7 +2034,7 @@ export default function JournalPageEditorScreen() {
                   <Pressable
                     key={preset.id}
                     onPress={() => {
-                      addObject(
+                      addOwnedObjectAndLock(
                         createDecorativeObject(
                           activePage.objects.length + 1,
                           preset.id
@@ -1528,7 +2106,7 @@ export default function JournalPageEditorScreen() {
                   <Pressable
                     key={tpl.id}
                     onPress={() => {
-                      applyTemplate(tpl.id);
+                      handleApplyTemplateWithLock(tpl.id);
                       setActiveToolSheet('none');
                     }}
                     style={styles.tplChip}

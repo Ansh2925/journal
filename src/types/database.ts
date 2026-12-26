@@ -468,6 +468,52 @@ export type Database = {
           },
         ];
       };
+      element_locks: {
+        Row: {
+          id: string;
+          journal_id: string;
+          element_id: string;
+          user_id: string;
+          locked_at: string;
+          expires_at: string;
+          updated_at: string;
+        };
+        ComputedFields: never;
+        Insert: {
+          id?: string;
+          journal_id: string;
+          element_id: string;
+          user_id: string;
+          locked_at?: string;
+          expires_at?: string;
+          updated_at?: string;
+        };
+        Update: {
+          id?: string;
+          journal_id?: string;
+          element_id?: string;
+          user_id?: string;
+          locked_at?: string;
+          expires_at?: string;
+          updated_at?: string;
+        };
+        Relationships: [
+          {
+            foreignKeyName: 'element_locks_journal_id_fkey';
+            columns: ['journal_id'];
+            isOneToOne: false;
+            referencedRelation: 'journals';
+            referencedColumns: ['id'];
+          },
+          {
+            foreignKeyName: 'element_locks_element_id_fkey';
+            columns: ['element_id'];
+            isOneToOne: true;
+            referencedRelation: 'elements';
+            referencedColumns: ['id'];
+          },
+        ];
+      };
     };
     Views: {
       [_ in never]: never;
@@ -623,6 +669,66 @@ export type Database = {
         };
         Returns: number;
       };
+      acquire_element_lock: {
+        Args: {
+          p_journal_id: string;
+          p_element_id: string;
+        };
+        Returns: {
+          success: boolean;
+          lock_id: string | null;
+          journal_id: string;
+          element_id: string;
+          locked_by: string | null;
+          username: string | null;
+          avatar_url: string | null;
+          locked_at: string | null;
+          expires_at: string | null;
+          reason: string;
+        }[];
+      };
+      renew_element_lock: {
+        Args: {
+          p_journal_id: string;
+          p_element_id: string;
+        };
+        Returns: {
+          success: boolean;
+          locked_by: string | null;
+          username: string | null;
+          avatar_url: string | null;
+          expires_at: string | null;
+        }[];
+      };
+      release_element_lock: {
+        Args: {
+          p_journal_id: string;
+          p_element_id: string;
+        };
+        Returns: boolean;
+      };
+      release_my_journal_element_locks: {
+        Args: {
+          p_journal_id: string;
+        };
+        Returns: number;
+      };
+      get_journal_element_locks: {
+        Args: {
+          p_journal_id: string;
+        };
+        Returns: {
+          id: string;
+          journal_id: string;
+          element_id: string;
+          user_id: string;
+          username: string;
+          avatar_url: string | null;
+          locked_at: string;
+          expires_at: string;
+          updated_at: string;
+        }[];
+      };
     };
     Enums: {
       [_ in never]: never;
@@ -642,3 +748,4 @@ export type ElementHistoryRow = Database['public']['Tables']['element_history'][
 export type JournalSettingsRow = Database['public']['Tables']['journal_settings']['Row'];
 export type JournalInvitationRow = Database['public']['Tables']['journal_invitations']['Row'];
 export type NotificationRow = Database['public']['Tables']['notifications']['Row'];
+export type ElementLockRow = Database['public']['Tables']['element_locks']['Row'];

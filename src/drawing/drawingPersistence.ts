@@ -105,6 +105,7 @@ export function applyEraserStep(params: {
   mode: EraserMode;
   userId: string;
   allowEditOthers: boolean;
+  lockedByOtherIds?: ReadonlySet<string>;
   onCheckpointBeforeErase?: () => void;
 }): boolean {
   const store = useEditorStore.getState();
@@ -119,6 +120,7 @@ export function applyEraserStep(params: {
     mode: params.mode,
     currentUserId: params.userId,
     allowEditOthers: params.allowEditOthers,
+    lockedByOtherIds: params.lockedByOtherIds,
   });
 
   if (!result.changed) return false;
@@ -141,6 +143,7 @@ export function clearAllUserDrawings(params: {
   pageId: string;
   userId: string;
   allowEditOthers: boolean;
+  lockedByOtherIds?: ReadonlySet<string>;
 }): void {
   const store = useEditorStore.getState();
   const page = store.activePage;
@@ -150,7 +153,11 @@ export function clearAllUserDrawings(params: {
   const removedIds: string[] = [];
 
   for (const obj of page.objects) {
-    if (obj.objectType === 'drawing' && !obj.locked) {
+    if (
+      obj.objectType === 'drawing' &&
+      !obj.locked &&
+      !params.lockedByOtherIds?.has(obj.id)
+    ) {
       const owner = obj.content.userId;
       if (params.allowEditOthers || !owner || owner === params.userId) {
         removedIds.push(obj.id);
