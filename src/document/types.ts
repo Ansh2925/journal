@@ -6,7 +6,39 @@ export type PaperPattern = 'plain' | 'lined' | 'grid' | 'dots';
 
 export type PageType = 'freeform' | 'diary' | 'scrapbook' | 'bullet';
 
-export type TextFontId = 'handwriting' | 'script' | 'serif' | 'clean';
+export type TextFontCategory = 'serif' | 'handwriting' | 'sans' | 'typewriter';
+
+export type TextFontId =
+  | 'handwriting'
+  | 'script'
+  | 'serif'
+  | 'clean'
+  // Elegant / Serif
+  | 'playfair-display'
+  | 'lora'
+  | 'cormorant-garamond'
+  | 'merriweather'
+  | 'libre-baskerville'
+  // Handwriting / Script
+  | 'dancing-script'
+  | 'caveat'
+  | 'sacramento'
+  | 'pacifico'
+  | 'satisfy'
+  | 'kalam'
+  | 'patrick-hand'
+  // Modern / Sans-serif
+  | 'poppins'
+  | 'nunito'
+  | 'montserrat'
+  | 'raleway'
+  | 'quicksand'
+  | 'josefin-sans'
+  // Typewriter / Vintage
+  | 'special-elite'
+  | 'courier-prime'
+  | 'ibm-plex-mono'
+  | 'jetbrains-mono';
 
 export type PhotoFrameStyle = 'clean' | 'rounded' | 'polaroid' | 'taped';
 

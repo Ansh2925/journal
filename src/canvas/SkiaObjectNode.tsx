@@ -21,6 +21,7 @@ import {
 import { PageObject } from '@/document/types';
 import { buildPressureSegmentedPaths } from '@/drawing/strokeSmoothing';
 import { getDrawingToolConfig } from '@/drawing/tools';
+import { useAppFonts } from '@/fonts/fontRegistry';
 import { buildSkiaParagraph } from './skiaHelpers';
 
 interface SkiaObjectNodeProps {
@@ -531,6 +532,7 @@ export const SkiaObjectNode = React.memo(function SkiaObjectNode({
   liveTransform,
   isEditingText = false,
 }: SkiaObjectNodeProps) {
+  const fontsReady = useAppFonts();
   const w = Math.max(16, object.dimensions.width * scale);
   const h = Math.max(16, object.dimensions.height * scale);
 
@@ -544,6 +546,7 @@ export const SkiaObjectNode = React.memo(function SkiaObjectNode({
   );
 
   const renderedInner = useMemo(() => {
+    if (!fontsReady) return null;
     switch (object.objectType) {
       case 'text':
         return renderTextContent(object, w, h, scale, isEditingText);
@@ -558,7 +561,7 @@ export const SkiaObjectNode = React.memo(function SkiaObjectNode({
       case 'decorative':
         return renderDecorativeContent(object, w, h, scale);
     }
-  }, [object, w, h, scale, skImage, isEditingText]);
+  }, [fontsReady, object, w, h, scale, skImage, isEditingText]);
 
   return (
     <Group

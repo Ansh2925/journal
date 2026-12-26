@@ -59,6 +59,7 @@ import {
   LocalAsset,
   PageObject,
   PhotoFrameStyle,
+  TextFontCategory,
   TextFontId,
   TextObjectContent,
 } from '@/document/types';
@@ -84,6 +85,12 @@ import { InteractiveCanvas } from '@/editor/InteractiveCanvas';
 import { LayerPanel } from '@/editor/LayerPanel';
 import { StickerBrowser } from '@/editor/StickerBrowser';
 import { TextFormattingToolbar } from '@/editor/TextFormattingToolbar';
+import {
+  DEFAULT_TEXT_FONT_ID,
+  FONT_CATEGORY_OPTIONS,
+  resolveNativeFontStyleProps,
+  useAppFonts,
+} from '@/fonts/fontRegistry';
 import { useJournalEditorSync } from '@/hooks/useJournalEditorSync';
 import { useKeyboardInset } from '@/hooks/useKeyboardInset';
 import { subscribeCollaborationRealtime } from '@/services/realtimeService';
@@ -94,6 +101,7 @@ import { DIARY_THEME } from '@/theme/diaryTheme';
 
 export default function JournalPageEditorScreen() {
   const { pageId } = useLocalSearchParams<{ pageId: string }>();
+  const fontsReady = useAppFonts();
   const { width: windowWidth, height: windowHeight } = useWindowDimensions();
   const insets = useSafeAreaInsets();
 
@@ -326,7 +334,8 @@ export default function JournalPageEditorScreen() {
     'sticky_note'
   );
   const [draftText, setDraftText] = useState('');
-  const [draftFontId, setDraftFontId] = useState<TextFontId>('handwriting');
+  const [draftFontId, setDraftFontId] = useState<TextFontId>(DEFAULT_TEXT_FONT_ID);
+  const [draftFontCategory, setDraftFontCategory] = useState<'all' | TextFontCategory>('all');
   const [draftColor, setDraftColor] = useState(INK_COLOR_PALETTE[0]);
   const [draftNoteColor, setDraftNoteColor] = useState(STICKY_NOTE_COLORS[0]);
 
@@ -898,7 +907,8 @@ export default function JournalPageEditorScreen() {
     setComposerMode('sticky_note');
     setEditingObjectId(null);
     setDraftText('');
-    setDraftFontId('handwriting');
+    setDraftFontId(DEFAULT_TEXT_FONT_ID);
+    setDraftFontCategory('all');
     setDraftColor('#4A3B2C');
     setDraftNoteColor(STICKY_NOTE_COLORS[0]);
     setTextModalOpen(true);
@@ -914,6 +924,7 @@ export default function JournalPageEditorScreen() {
       setEditingObjectId(obj.id);
       setDraftText(obj.content.text);
       setDraftFontId(obj.content.fontId);
+      setDraftFontCategory('all');
       setDraftColor(obj.content.textColor);
       setDraftNoteColor(obj.content.noteColor);
       setTextModalOpen(true);
@@ -1045,7 +1056,7 @@ export default function JournalPageEditorScreen() {
     );
   }
 
-  if (isLoading || !activePage) {
+  if (!fontsReady || isLoading || !activePage) {
     return (
       <SafeAreaView style={styles.safeArea}>
         <View style={styles.centered}>
@@ -1562,6 +1573,7 @@ export default function JournalPageEditorScreen() {
                   styles.composerInput,
                   composerMode === 'sticky_note' && {
                     backgroundColor: draftNoteColor,
+                    ...resolveNativeFontStyleProps(draftFontId),
                   },
                   { color: composerMode === 'banner' ? DIARY_THEME.inkPrimary : draftColor },
                 ]}
@@ -1569,11 +1581,59 @@ export default function JournalPageEditorScreen() {
 
               {composerMode !== 'banner' ? (
                 <>
-                  <Text style={styles.pickerLabel}>Typography</Text>
+                  <View style={styles.pickerHeaderRow}>
+                    <Text style={styles.pickerLabel}>Typography</Text>
+                    <Pressable
+                      onPress={() => {
+                        setDraftFontCategory('all');
+                        setDraftFontId(DEFAULT_TEXT_FONT_ID);
+                      }}
+                      disabled={draftFontId === DEFAULT_TEXT_FONT_ID}
+                      style={[
+                        styles.composerResetBtn,
+                        draftFontId === DEFAULT_TEXT_FONT_ID && { opacity: 0.45 },
+                      ]}
+                    >
+                      <Text style={styles.composerResetText}>Default</Text>
+                    </Pressable>
+                  </View>
+                  <ScrollView
+                    horizontal
+                    showsHorizontalScrollIndicator={false}
+                    style={{ marginBottom: 8 }}
+                  >
+                    <View style={styles.optionRow}>
+                      {FONT_CATEGORY_OPTIONS.map((cat) => {
+                        const catActive = draftFontCategory === cat.id;
+                        return (
+                          <Pressable
+                            key={cat.id}
+                            onPress={() => setDraftFontCategory(cat.id)}
+                            style={[
+                              styles.composerCatPill,
+                              catActive && styles.composerCatPillActive,
+                            ]}
+                          >
+                            <Text
+                              style={[
+                                styles.composerCatText,
+                                catActive && styles.composerCatTextActive,
+                              ]}
+                            >
+                              {cat.label}
+                            </Text>
+                          </Pressable>
+                        );
+                      })}
+                    </View>
+                  </ScrollView>
                   <ScrollView horizontal showsHorizontalScrollIndicator={false}>
                     <View style={styles.optionRow}>
-                      {TEXT_FONT_OPTIONS.map((font) => {
+                      {TEXT_FONT_OPTIONS.filter(
+                        (f) => draftFontCategory === 'all' || f.category === draftFontCategory
+                      ).map((font) => {
                         const active = draftFontId === font.id;
+                        const previewStyle = resolveNativeFontStyleProps(font.id);
                         return (
                           <Pressable
                             key={font.id}
@@ -1583,6 +1643,11 @@ export default function JournalPageEditorScreen() {
                             <Text
                               style={[
                                 styles.fontChipText,
+                                {
+                                  fontFamily: previewStyle.fontFamily,
+                                  fontWeight: previewStyle.fontWeight,
+                                  fontStyle: previewStyle.fontStyle,
+                                },
                                 active && styles.fontChipTextActive,
                               ]}
                             >
@@ -1594,7 +1659,9 @@ export default function JournalPageEditorScreen() {
                     </View>
                   </ScrollView>
 
-                  <Text style={styles.pickerLabel}>Note Color</Text>
+                  <Text style={[styles.pickerLabel, { marginTop: 14, marginBottom: 8 }]}>
+                    Note Color
+                  </Text>
                   <View style={styles.colorDots}>
                     {STICKY_NOTE_COLORS.map((hex) => {
                       const selected = draftNoteColor === hex;
@@ -1893,20 +1960,57 @@ const styles = StyleSheet.create({
     fontSize: 16,
     textAlignVertical: 'top',
   },
-  pickerLabel: {
+  pickerHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
     marginTop: 14,
     marginBottom: 8,
+  },
+  pickerLabel: {
     fontSize: 12,
     fontWeight: '700',
     color: DIARY_THEME.inkSecondary,
+  },
+  composerResetBtn: {
+    paddingHorizontal: 10,
+    paddingVertical: 3,
+    borderRadius: 999,
+    borderWidth: 1,
+    borderColor: DIARY_THEME.borderWarm,
+    backgroundColor: DIARY_THEME.bgCard,
+  },
+  composerResetText: {
+    fontSize: 11,
+    fontWeight: '600',
+    color: DIARY_THEME.accentTerracotta,
+  },
+  composerCatPill: {
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: 999,
+    backgroundColor: DIARY_THEME.bgSoft,
+  },
+  composerCatPillActive: {
+    backgroundColor: DIARY_THEME.inkPrimary,
+  },
+  composerCatText: {
+    fontSize: 11,
+    fontWeight: '600',
+    color: DIARY_THEME.inkSecondary,
+  },
+  composerCatTextActive: {
+    color: '#FFFDF8',
   },
   optionRow: {
     flexDirection: 'row',
     gap: 8,
   },
   fontChip: {
-    paddingHorizontal: 12,
-    paddingVertical: 7,
+    minHeight: 36,
+    justifyContent: 'center',
+    paddingHorizontal: 13,
+    paddingVertical: 6,
     borderRadius: 999,
     backgroundColor: DIARY_THEME.bgCard,
     borderWidth: 1,
@@ -1917,8 +2021,8 @@ const styles = StyleSheet.create({
     borderColor: DIARY_THEME.accentTerracotta,
   },
   fontChipText: {
-    fontSize: 12,
-    fontWeight: '600',
+    fontSize: 13.5,
+    lineHeight: 20,
     color: DIARY_THEME.inkPrimary,
   },
   fontChipTextActive: {

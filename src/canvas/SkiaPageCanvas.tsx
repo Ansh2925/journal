@@ -13,6 +13,7 @@ import { StyleSheet, View } from 'react-native';
 import { DerivedValue, SharedValue } from 'react-native-reanimated';
 import { DrawingToolType, JournalPage } from '@/document/types';
 import { getDrawingToolConfig } from '@/drawing/tools';
+import { useAppFonts } from '@/fonts/fontRegistry';
 import { getTextColorForBackground } from '@/theme/diaryTheme';
 import { SkiaObjectNode } from './SkiaObjectNode';
 import { buildPaperPatternPath, buildSkiaParagraph } from './skiaHelpers';
@@ -67,6 +68,7 @@ export function SkiaPageCanvas({
   liveStrokeTool = 'ballpoint',
   remoteLiveStrokes = [],
 }: SkiaPageCanvasProps) {
+  const fontsReady = useAppFonts();
   const activeToolCfg = getDrawingToolConfig(liveStrokeTool);
   const scale = Math.min(
     width / page.dimensions.width,
@@ -79,6 +81,7 @@ export function SkiaPageCanvas({
   );
 
   const dateParagraph = useMemo(() => {
+    if (!fontsReady) return null;
     const ink = getTextColorForBackground(page.background.color);
     return buildSkiaParagraph({
       text: page.entryDate,
@@ -88,7 +91,7 @@ export function SkiaPageCanvas({
       align: 'left',
       width: width * 0.6,
     });
-  }, [page.background.color, page.entryDate, scale, width]);
+  }, [fontsReady, page.background.color, page.entryDate, scale, width]);
 
   const orderedObjects = useMemo(
     () => [...page.objects].sort((a, b) => a.layerOrder - b.layerOrder),
@@ -213,13 +216,15 @@ export function SkiaPageCanvas({
         ) : null}
 
         {/* Entry date header (always rendered above all page elements) */}
-        <Paragraph
-          paragraph={dateParagraph}
-          x={width * 0.06}
-          y={height * 0.025}
-          width={width * 0.6}
-          opacity={0.78}
-        />
+        {dateParagraph ? (
+          <Paragraph
+            paragraph={dateParagraph}
+            x={width * 0.06}
+            y={height * 0.025}
+            width={width * 0.6}
+            opacity={0.78}
+          />
+        ) : null}
 
         {/* Subtle inner paper border */}
         <Rect

@@ -11,11 +11,13 @@ import { StyleSheet, View } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { AuthProvider } from '@/contexts/AuthContext';
+import { useAppFonts } from '@/fonts/fontRegistry';
 import { useAuthStore } from '@/store/useAuthStore';
 import { useLibraryStore } from '@/store/useLibraryStore';
 import { DIARY_THEME } from '@/theme/diaryTheme';
 
 function RootNavigator() {
+  const fontsReady = useAppFonts();
   const user = useAuthStore((state) => state.user);
   const userId = user?.id ?? null;
   const isHydrated = useAuthStore((state) => state.isHydrated);
@@ -89,7 +91,7 @@ function RootNavigator() {
           />
         </Stack>
 
-        {!isHydrated ? <View style={styles.creamBootOverlay} /> : null}
+        {!isHydrated || !fontsReady ? <View style={styles.creamBootOverlay} /> : null}
       </SafeAreaProvider>
     </GestureHandlerRootView>
   );

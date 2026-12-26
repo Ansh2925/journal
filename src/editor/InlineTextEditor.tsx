@@ -6,14 +6,15 @@ import React, {
   useMemo,
   useRef,
 } from 'react';
-import { Platform, StyleSheet, TextInput } from 'react-native';
+import { StyleSheet, TextInput } from 'react-native';
 import Animated, { SharedValue, useAnimatedStyle } from 'react-native-reanimated';
 import {
   fitTextToBox,
   TEXT_BOX_PAD_X,
   TEXT_BOX_PAD_Y,
 } from '@/document/textLayout';
-import { TextFontId, TextObject } from '@/document/types';
+import { TextObject } from '@/document/types';
+import { resolveNativeFontStyleProps } from '@/fonts/fontRegistry';
 
 export interface InlineTextEditorHandle {
   focus: () => void;
@@ -32,32 +33,6 @@ interface InlineTextEditorProps {
   onChangeText: (nextText: string) => void;
   onSubmitDone?: () => void;
   onBlur?: () => void;
-}
-
-function resolveNativeFontFamily(fontId: TextFontId): string | undefined {
-  switch (fontId) {
-    case 'script':
-      return Platform.select({
-        ios: 'Snell Roundhand',
-        android: 'serif',
-        default: 'serif',
-      });
-    case 'handwriting':
-      return Platform.select({
-        ios: 'Bradley Hand',
-        android: 'sans-serif',
-        default: 'sans-serif',
-      });
-    case 'serif':
-      return Platform.select({
-        ios: 'Georgia',
-        android: 'serif',
-        default: 'serif',
-      });
-    case 'clean':
-    default:
-      return undefined;
-  }
 }
 
 export const InlineTextEditor = forwardRef<
@@ -128,6 +103,14 @@ export const InlineTextEditor = forwardRef<
 
   const fontSizePx = Math.max(8, fit.effectiveFontSize * scale);
   const lineHeightPx = Math.round(fontSizePx * fit.lineHeightMultiplier);
+  const nativeFontStyle = useMemo(
+    () =>
+      resolveNativeFontStyleProps(content.fontId, {
+        bold: content.bold,
+        italic: content.italic,
+      }),
+    [content.bold, content.fontId, content.italic]
+  );
 
   return (
     <Animated.View
@@ -152,20 +135,13 @@ export const InlineTextEditor = forwardRef<
           {
             paddingHorizontal: TEXT_BOX_PAD_X * scale,
             paddingVertical: TEXT_BOX_PAD_Y * scale,
-            fontFamily: resolveNativeFontFamily(content.fontId),
+            fontFamily: nativeFontStyle.fontFamily,
             fontSize: fontSizePx,
             lineHeight: lineHeightPx,
             color: content.color,
             textAlign: content.align,
-            fontWeight: content.bold
-              ? '700'
-              : content.fontId === 'serif' || content.fontId === 'script'
-                ? '600'
-                : '400',
-            fontStyle:
-              content.italic || content.fontId === 'script'
-                ? 'italic'
-                : 'normal',
+            fontWeight: nativeFontStyle.fontWeight,
+            fontStyle: nativeFontStyle.fontStyle,
             textDecorationLine,
           },
         ]}

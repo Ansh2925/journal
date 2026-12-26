@@ -7,7 +7,6 @@ import {
   TextAlign,
   TextDecoration,
 } from '@shopify/react-native-skia';
-import { Platform } from 'react-native';
 import { hitTestAllObjects } from '@/document/layers';
 import {
   DrawingPoint,
@@ -15,6 +14,11 @@ import {
   PaperPattern,
   TextFontId,
 } from '@/document/types';
+import {
+  getSkiaFontProvider,
+  getTextFontDefinition,
+  resolveSkiaFontFamilies,
+} from '@/fonts/fontRegistry';
 
 export function buildSmoothStrokePath(
   points: DrawingPoint[],
@@ -85,36 +89,6 @@ export function buildPaperPatternPath(
   return builder.build();
 }
 
-function resolveFontFamilies(fontId: TextFontId): string[] {
-  switch (fontId) {
-    case 'script':
-      return Platform.select({
-        ios: ['Snell Roundhand', 'Bradley Hand', 'Georgia'],
-        android: ['cursive', 'serif'],
-        default: ['cursive', 'serif'],
-      });
-    case 'handwriting':
-      return Platform.select({
-        ios: ['Bradley Hand', 'Chalkboard SE', 'Avenir Next'],
-        android: ['casual', 'sans-serif'],
-        default: ['sans-serif'],
-      });
-    case 'serif':
-      return Platform.select({
-        ios: ['Georgia', 'Times New Roman'],
-        android: ['serif'],
-        default: ['serif'],
-      });
-    case 'clean':
-    default:
-      return Platform.select({
-        ios: ['Avenir Next', 'Helvetica Neue'],
-        android: ['sans-serif'],
-        default: ['sans-serif'],
-      });
-  }
-}
-
 export function buildSkiaParagraph(params: {
   text: string;
   fontId: TextFontId;
@@ -135,13 +109,22 @@ export function buildSkiaParagraph(params: {
         ? TextAlign.Right
         : TextAlign.Left;
 
-  const weight = params.bold
-    ? FontWeight.Bold
-    : params.fontId === 'serif' || params.fontId === 'script'
-      ? FontWeight.SemiBold
+  const fontDef = getTextFontDefinition(params.fontId);
+  const weight = fontDef.isSystemPreset
+    ? params.bold
+      ? FontWeight.Bold
+      : fontDef.id === 'serif' || fontDef.id === 'script'
+        ? FontWeight.SemiBold
+        : FontWeight.Normal
+    : params.bold && fontDef.supportsBold
+      ? FontWeight.Bold
       : FontWeight.Normal;
-  const slant =
-    params.italic || params.fontId === 'script'
+
+  const slant = fontDef.isSystemPreset
+    ? params.italic || fontDef.id === 'script'
+      ? FontSlant.Italic
+      : FontSlant.Upright
+    : params.italic && fontDef.supportsItalic
       ? FontSlant.Italic
       : FontSlant.Upright;
 
@@ -149,21 +132,25 @@ export function buildSkiaParagraph(params: {
   if (params.underline) decoration |= TextDecoration.Underline;
   if (params.strikethrough) decoration |= TextDecoration.LineThrough;
 
-  const builder = Skia.ParagraphBuilder.Make({
-    textAlign,
-    textStyle: {
-      color: Skia.Color(params.color),
-      fontFamilies: resolveFontFamilies(params.fontId),
-      fontSize: Math.max(8, params.fontSize),
-      heightMultiplier: params.lineHeightMultiplier ?? 1.28,
-      decoration,
-      decorationColor: Skia.Color(params.color),
-      fontStyle: {
-        weight,
-        slant,
+  const fontMgr = getSkiaFontProvider();
+  const builder = Skia.ParagraphBuilder.Make(
+    {
+      textAlign,
+      textStyle: {
+        color: Skia.Color(params.color),
+        fontFamilies: resolveSkiaFontFamilies(params.fontId),
+        fontSize: Math.max(8, params.fontSize),
+        heightMultiplier: params.lineHeightMultiplier ?? 1.28,
+        decoration,
+        decorationColor: Skia.Color(params.color),
+        fontStyle: {
+          weight,
+          slant,
+        },
       },
     },
-  });
+    fontMgr ?? undefined
+  );
 
   builder.addText(params.text || ' ');
   const paragraph = builder.build();

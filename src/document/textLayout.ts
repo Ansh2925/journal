@@ -1,3 +1,4 @@
+import { getTextFontDefinition } from '@/fonts/fontRegistry';
 import { TextFontId, TextObjectContent } from './types';
 
 export const MIN_FITTED_FONT_SIZE = 10;
@@ -40,11 +41,9 @@ export function formatDisplayText(
 }
 
 function getCharWidthFactor(fontId: TextFontId, bold?: boolean): number {
-  let factor = 0.54;
-  if (fontId === 'script') factor = 0.52;
-  else if (fontId === 'serif') factor = 0.56;
-  else if (fontId === 'handwriting') factor = 0.51;
-  if (bold) factor += 0.04;
+  const def = getTextFontDefinition(fontId);
+  let factor = def.charWidthFactor;
+  if (bold && def.supportsBold) factor += 0.04;
   return factor;
 }
 

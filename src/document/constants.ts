@@ -1,8 +1,10 @@
+import { TEXT_FONT_REGISTRY } from '@/fonts/fontRegistry';
 import {
   CoverStyle,
   PageDimensions,
   PageObjectType,
   PaperBackground,
+  TextFontCategory,
   TextFontId,
 } from './types';
 
@@ -166,12 +168,13 @@ export const TEXT_FONT_OPTIONS: {
   id: TextFontId;
   label: string;
   previewText: string;
-}[] = [
-  { id: 'handwriting', label: 'Handwritten', previewText: 'Warm diary notes' },
-  { id: 'script', label: 'Script', previewText: 'Golden afternoon' },
-  { id: 'serif', label: 'Editorial', previewText: 'Chapter One' },
-  { id: 'clean', label: 'Clean Sans', previewText: 'Simple & clear' },
-];
+  category: TextFontCategory;
+}[] = TEXT_FONT_REGISTRY.map(({ id, label, previewText, category }) => ({
+  id,
+  label,
+  previewText,
+  category,
+}));
 
 export const INK_COLOR_PALETTE: string[] = [
   '#3A2F28', // Espresso ink

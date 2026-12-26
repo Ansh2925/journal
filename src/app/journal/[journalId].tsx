@@ -19,6 +19,7 @@ import { SharedJournalBadge } from '@/collaboration/SharedJournalBadge';
 import { LOGICAL_PAGE_DIMENSIONS } from '@/document/constants';
 import { PAGE_TEMPLATES } from '@/document/templates';
 import { LocalAsset } from '@/document/types';
+import { useAppFonts } from '@/fonts/fontRegistry';
 import { JournalCoverArtwork } from '@/library/JournalCoverArtwork';
 import { subscribeCollaborationRealtime } from '@/services/realtimeService';
 import { useAuthStore } from '@/store/useAuthStore';
@@ -29,6 +30,7 @@ const { width: SCREEN_WIDTH } = Dimensions.get('window');
 
 export default function JournalPageViewerScreen() {
   const { journalId } = useLocalSearchParams<{ journalId: string }>();
+  const fontsReady = useAppFonts();
 
   const journals = useLibraryStore((state) => state.journals);
   const pagesByJournal = useLibraryStore((state) => state.pagesByJournal);
@@ -241,7 +243,7 @@ export default function JournalPageViewerScreen() {
         </View>
       </View>
 
-      {loading && pages.length === 0 ? (
+      {(loading && pages.length === 0) || !fontsReady ? (
         <View style={styles.centered}>
           <ActivityIndicator size="large" color={DIARY_THEME.accentTerracotta} />
         </View>
