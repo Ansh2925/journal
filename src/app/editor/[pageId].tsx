@@ -149,7 +149,9 @@ export default function JournalPageEditorScreen() {
     (state) => state.updateObjectTransform
   );
   const duplicateObject = useEditorStore((state) => state.duplicateObject);
-  const deleteObject = useEditorStore((state) => state.deleteObject);
+  const deleteElementAndSync = useEditorStore(
+    (state) => state.deleteElementAndSync
+  );
   const bringForward = useEditorStore((state) => state.bringForward);
   const sendBackward = useEditorStore((state) => state.sendBackward);
   const bringToFront = useEditorStore((state) => state.bringToFront);
@@ -283,6 +285,7 @@ export default function JournalPageEditorScreen() {
     isLockedByMe,
     notifyLockedByOther,
     acquireLock,
+    clearLocalHeldLock,
     releaseLock,
     releaseAllLocks,
   } = useElementLocks({
@@ -294,6 +297,13 @@ export default function JournalPageEditorScreen() {
     currentUserAvatarUrl: authUser?.avatarUri || userProfile.avatarUri,
     onLockLost: handleLockLost,
   });
+
+  useEffect(() => {
+    if (!heldElementId || !activePage) return;
+    if (!activePage.objects.some((o) => o.id === heldElementId)) {
+      clearLocalHeldLock(heldElementId);
+    }
+  }, [activePage, clearLocalHeldLock, heldElementId]);
 
   const lockedByOtherIds = useMemo(() => {
     const set = new Set<string>();
@@ -1042,12 +1052,18 @@ export default function JournalPageEditorScreen() {
   const handleEraseEnd = useCallback(() => {
     eraserCheckpointRef.current = false;
     if (isLockingEnabled && activeJournalId && erasedLockedIdsRef.current.size > 0) {
-      for (const id of erasedLockedIdsRef.current) {
-        void releaseElementLockRemote(activeJournalId, id);
-      }
+      const idsToRelease = Array.from(erasedLockedIdsRef.current);
       erasedLockedIdsRef.current.clear();
+      // Persist & sync erased strokes while element locks are still active, then release any remaining locks.
+      void commitSave()
+        .catch(() => null)
+        .finally(() => {
+          for (const id of idsToRelease) {
+            void releaseElementLockRemote(activeJournalId, id);
+          }
+        });
     }
-  }, [activeJournalId, isLockingEnabled]);
+  }, [activeJournalId, commitSave, isLockingEnabled]);
 
   const handleClearDrawings = useCallback(async () => {
     if (!activePage) return;
@@ -1391,22 +1407,27 @@ export default function JournalPageEditorScreen() {
         const outcome = await acquireLock(id);
         if (!outcome.acquired) return;
       }
-      deleteObject(id);
-      if (heldElementId === id) {
-        void releaseLock(id);
+      // Keep the server lock active until DELETE FROM elements commits; ON DELETE CASCADE removes the lock atomically.
+      const res = await deleteElementAndSync(id);
+      if (res.ok) {
+        clearLocalHeldLock(id);
+      } else {
+        Alert.alert(
+          'Delete Failed',
+          res.error || 'Could not delete this element. Please try again.'
+        );
       }
     },
     [
       acquireLock,
       activePage?.objects,
       canDeleteObject,
-      deleteObject,
+      clearLocalHeldLock,
+      deleteElementAndSync,
       getLockByOther,
-      heldElementId,
       isLockedByMe,
       isLockingEnabled,
       notifyLockedByOther,
-      releaseLock,
     ]
   );
 

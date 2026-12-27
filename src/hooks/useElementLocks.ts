@@ -451,8 +451,8 @@ export function useElementLocks({
     [currentUserId, getActiveLock, isLockingEnabled]
   );
 
-  const releaseLock = useCallback(
-    async (elementId?: string) => {
+  const clearLocalHeldLock = useCallback(
+    (elementId?: string) => {
       const targetId = elementId ?? heldElementIdRef.current;
       if (!targetId) return;
 
@@ -468,6 +468,16 @@ export function useElementLocks({
         delete next[targetId];
         return next;
       });
+    },
+    [currentUserId]
+  );
+
+  const releaseLock = useCallback(
+    async (elementId?: string) => {
+      const targetId = elementId ?? heldElementIdRef.current;
+      if (!targetId) return;
+
+      clearLocalHeldLock(targetId);
 
       if (isLockingEnabled && journalId) {
         try {
@@ -477,7 +487,7 @@ export function useElementLocks({
         }
       }
     },
-    [currentUserId, isLockingEnabled, journalId]
+    [clearLocalHeldLock, isLockingEnabled, journalId]
   );
 
   const releaseAllLocks = useCallback(async () => {
@@ -631,6 +641,7 @@ export function useElementLocks({
     isLockedByMe,
     notifyLockedByOther,
     acquireLock,
+    clearLocalHeldLock,
     releaseLock,
     releaseAllLocks,
   };

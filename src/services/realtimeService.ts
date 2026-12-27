@@ -134,6 +134,8 @@ export interface PageRealtimeCallbacks {
   onElementUpsert?: (element: PageObject) => void;
   onElementDelete?: (elementId: string) => void;
   onDrawingBroadcast?: (event: DrawingCollabEvent) => void;
+  onReconnect?: () => void;
+  onSubscriptionError?: (status: string, error?: Error) => void;
 }
 
 export interface PageRealtimeHandle {
@@ -156,6 +158,9 @@ export function subscribePageRealtime(
       unsubscribe: () => {},
     };
   }
+
+  let hasSubscribedOnce = false;
+  let unsubscribed = false;
 
   // Unique channel topic avoids "cannot add postgres_changes callbacks after subscribe()"
   // if React remounts before removeChannel finishes teardown.
@@ -186,6 +191,9 @@ export function subscribePageRealtime(
       (payload) => {
         if (payload.eventType === 'DELETE') {
           const oldRow = payload.old as Partial<ElementDbRow> | null;
+          if (oldRow?.page_id && oldRow.page_id !== pageId) {
+            return;
+          }
           if (oldRow?.id && callbacks.onElementDelete) {
             callbacks.onElementDelete(oldRow.id);
           }
@@ -198,7 +206,17 @@ export function subscribePageRealtime(
         }
       }
     )
-    .subscribe();
+    .subscribe((status, err) => {
+      if (unsubscribed) return;
+      if (status === 'SUBSCRIBED') {
+        if (hasSubscribedOnce) {
+          callbacks.onReconnect?.();
+        }
+        hasSubscribedOnce = true;
+      } else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') {
+        callbacks.onSubscriptionError?.(status, err);
+      }
+    });
 
   // Shared broadcast room so collaborators on the same page receive live strokes.
   const broadcastChannel = client
@@ -228,6 +246,7 @@ export function subscribePageRealtime(
       });
     },
     unsubscribe: () => {
+      unsubscribed = true;
       void client.removeChannel(dbChannel);
       void client.removeChannel(broadcastChannel);
     },

@@ -246,6 +246,7 @@ export async function syncPageElementsRemote(params: {
       const { error: delErr } = await client
         .from('elements')
         .delete()
+        .eq('page_id', page.id)
         .in('id', removedIds);
       if (delErr) throw new Error(delErr.message);
     }
@@ -266,10 +267,17 @@ export async function reorderElementsRemote(
   if (error) throw new Error(error.message);
 }
 
-export async function deleteElementRemote(elementId: string): Promise<void> {
+export async function deleteElementRemote(
+  elementId: string,
+  pageId?: string
+): Promise<void> {
   if (!isUuid(elementId)) return;
   const client = requireSupabase();
-  const { error } = await client.from('elements').delete().eq('id', elementId);
+  let query = client.from('elements').delete().eq('id', elementId);
+  if (pageId && isUuid(pageId)) {
+    query = query.eq('page_id', pageId);
+  }
+  const { error } = await query;
   if (error) throw new Error(error.message);
 }
 

@@ -19,6 +19,7 @@ import {
 } from '@/document/types';
 import { isSupabaseConfigured } from '@/lib/supabase';
 import {
+  deleteElementRemote,
   fetchPageByIdRemote,
   syncPageElementsRemote,
   upsertSingleElementRemote,
@@ -57,6 +58,7 @@ let elementMutationSeq = 0;
 
 let pendingVersionById: Record<string, number> = {};
 let deletedVersionById: Record<string, number> = {};
+const unpushedNewElementIds = new Set<string>();
 let activeSyncPromise: Promise<void> | null = null;
 let activeSyncKind: 'draft' | 'commit' | null = null;
 
@@ -119,6 +121,7 @@ function recordElementChanges(
   }
   for (const id of deletedIds) {
     delete pendingVersionById[id];
+    unpushedNewElementIds.delete(id);
     deletedVersionById[id] = ++elementMutationSeq;
   }
 }
@@ -126,6 +129,7 @@ function recordElementChanges(
 function resetTrackedElements(): void {
   pendingVersionById = {};
   deletedVersionById = {};
+  unpushedNewElementIds.clear();
 }
 
 function reconcileSyncedVersions(
@@ -135,6 +139,7 @@ function reconcileSyncedVersions(
   for (const [id, ver] of Object.entries(syncedPending)) {
     if (pendingVersionById[id] === ver) {
       delete pendingVersionById[id];
+      unpushedNewElementIds.delete(id);
     }
   }
   for (const [id, ver] of Object.entries(syncedDeleted)) {
@@ -142,6 +147,18 @@ function reconcileSyncedVersions(
       delete deletedVersionById[id];
     }
   }
+}
+
+function sameElementIdSet(
+  a: readonly PageObject[],
+  b: readonly PageObject[]
+): boolean {
+  if (a.length !== b.length) return false;
+  const ids = new Set(a.map((o) => o.id));
+  for (const item of b) {
+    if (!ids.has(item.id)) return false;
+  }
+  return true;
 }
 
 interface EditorState {
@@ -161,6 +178,9 @@ interface EditorState {
 
   openPage: (pageId: string) => Promise<void>;
   applyRemotePagePatch: (patch: Partial<JournalPage>) => void;
+  applyRemoteElementUpsert: (incomingObj: PageObject) => void;
+  applyRemoteElementDelete: (deletedId: string) => void;
+  reconcilePageWithRemote: (pageId: string) => Promise<void>;
   selectObject: (objectId: string | null) => void;
   startEditingText: (objectId: string) => void;
   finishEditingText: (options?: { preserveSelection?: boolean }) => void;
@@ -184,6 +204,7 @@ interface EditorState {
   ) => void;
   duplicateObject: (objectId: string) => void;
   deleteObject: (objectId: string) => void;
+  deleteElementAndSync: (objectId: string) => Promise<{ ok: boolean; error?: string }>;
   bringForward: (objectId: string) => void;
   sendBackward: (objectId: string) => void;
   bringToFront: (objectId: string) => void;
@@ -354,7 +375,10 @@ export const useEditorStore = create<EditorState>((set, get) => {
         ) {
           return;
         }
-        if (remotePage.updatedAt <= cachedPage.updatedAt) {
+        if (
+          remotePage.updatedAt <= cachedPage.updatedAt &&
+          sameElementIdSet(cachedPage.objects, remotePage.objects)
+        ) {
           return;
         }
       }
@@ -479,17 +503,288 @@ export const useEditorStore = create<EditorState>((set, get) => {
     },
 
     applyRemotePagePatch: (patch) => {
-      const current = get().activePage;
-      if (!current) return;
-      set({
-        activePage: {
-          ...current,
-          ...patch,
-          objects: patch.objects
-            ? normalizeLayerOrder(patch.objects)
-            : current.objects,
-        },
+      set((state) => {
+        const current = state.activePage;
+        if (!current) return {};
+        return {
+          activePage: {
+            ...current,
+            ...patch,
+            objects: patch.objects
+              ? normalizeLayerOrder(patch.objects)
+              : current.objects,
+          },
+        };
       });
+    },
+
+    applyRemoteElementUpsert: (incomingObj) => {
+      if (
+        deletedVersionById[incomingObj.id] ||
+        pendingVersionById[incomingObj.id]
+      ) {
+        return;
+      }
+
+      let pageToPersist: JournalPage | null = null;
+      let persistAsClean = false;
+
+      set((state) => {
+        const current = state.activePage;
+        if (!current) return {};
+        const exists = current.objects.some((o) => o.id === incomingObj.id);
+        const nextObjects = normalizeLayerOrder(
+          exists
+            ? current.objects.map((o) =>
+                o.id === incomingObj.id ? incomingObj : o
+              )
+            : [...current.objects, incomingObj]
+        );
+        const nextPage: JournalPage = {
+          ...current,
+          objects: nextObjects,
+        };
+        pageToPersist = nextPage;
+        persistAsClean =
+          Object.keys(pendingVersionById).length === 0 &&
+          Object.keys(deletedVersionById).length === 0;
+        return { activePage: nextPage };
+      });
+
+      if (pageToPersist) {
+        void (persistAsClean
+          ? savePage(pageToPersist)
+          : savePageDraft(pageToPersist));
+      }
+    },
+
+    applyRemoteElementDelete: (deletedId) => {
+      if (unpushedNewElementIds.has(deletedId)) {
+        return;
+      }
+
+      delete pendingVersionById[deletedId];
+      delete deletedVersionById[deletedId];
+      unpushedNewElementIds.delete(deletedId);
+
+      let pageToPersist: JournalPage | null = null;
+      let persistAsClean = false;
+
+      set((state) => {
+        const current = state.activePage;
+        if (!current) return {};
+
+        const hadInPage = current.objects.some((o) => o.id === deletedId);
+        const nextObjects = hadInPage
+          ? current.objects.filter((o) => o.id !== deletedId)
+          : current.objects;
+        const nextPast = state.past.map((snap) =>
+          snap.objects.some((o) => o.id === deletedId)
+            ? { ...snap, objects: snap.objects.filter((o) => o.id !== deletedId) }
+            : snap
+        );
+        const nextFuture = state.future.map((snap) =>
+          snap.objects.some((o) => o.id === deletedId)
+            ? { ...snap, objects: snap.objects.filter((o) => o.id !== deletedId) }
+            : snap
+        );
+
+        const nextPendingIds = Object.keys(pendingVersionById);
+        const nextDeletedIds = Object.keys(deletedVersionById);
+        const hasLocalChanges =
+          nextPendingIds.length > 0 || nextDeletedIds.length > 0;
+
+        const clearedSelection =
+          state.selectedObjectId === deletedId ||
+          state.editingTextObjectId === deletedId;
+
+        const nextPage: JournalPage = hadInPage
+          ? {
+              ...current,
+              objects: nextObjects,
+              updatedAt: Date.now(),
+            }
+          : current;
+
+        if (hadInPage) {
+          pageToPersist = nextPage;
+          persistAsClean = !hasLocalChanges;
+        }
+
+        return {
+          activePage: nextPage,
+          past: nextPast,
+          future: nextFuture,
+          pendingElementIds: nextPendingIds,
+          deletedElementIds: nextDeletedIds,
+          isDirty: hasLocalChanges,
+          ...(clearedSelection
+            ? {
+                selectedObjectId: null,
+                editingTextObjectId: null,
+                textInteractionState: 'unselected' as TextInteractionState,
+              }
+            : {}),
+        };
+      });
+
+      if (pageToPersist) {
+        void (persistAsClean
+          ? savePage(pageToPersist)
+          : savePageDraft(pageToPersist));
+      }
+    },
+
+    reconcilePageWithRemote: async (pageId: string) => {
+      if (
+        !isSupabaseConfigured() ||
+        !isUuid(pageId) ||
+        get().activePage?.id !== pageId
+      ) {
+        return;
+      }
+
+      const startSeq = openRequestSeq;
+      while (activeSyncPromise) {
+        await activeSyncPromise.catch(() => undefined);
+      }
+      if (openRequestSeq !== startSeq || get().activePage?.id !== pageId) {
+        return;
+      }
+
+      try {
+        const remotePage = await fetchPageByIdRemote(pageId);
+        if (
+          !remotePage ||
+          openRequestSeq !== startSeq ||
+          get().activePage?.id !== pageId
+        ) {
+          return;
+        }
+
+        let pageToPersist: JournalPage | null = null;
+        let persistAsClean = false;
+
+        set((state) => {
+          const current = state.activePage;
+          if (!current || current.id !== pageId) return {};
+
+          const localById = new Map(current.objects.map((o) => [o.id, o]));
+          const remoteById = new Map(remotePage.objects.map((o) => [o.id, o]));
+
+          const reconciledObjects: PageObject[] = [];
+          for (const remoteObj of remotePage.objects) {
+            if (deletedVersionById[remoteObj.id]) {
+              continue;
+            }
+            if (pendingVersionById[remoteObj.id]) {
+              const localVersion = localById.get(remoteObj.id);
+              if (localVersion) {
+                reconciledObjects.push(localVersion);
+                continue;
+              }
+            }
+            reconciledObjects.push(remoteObj);
+          }
+
+          // Preserve unpushed brand-new local objects not yet inserted on server
+          for (const localObj of current.objects) {
+            if (
+              !remoteById.has(localObj.id) &&
+              unpushedNewElementIds.has(localObj.id) &&
+              !deletedVersionById[localObj.id]
+            ) {
+              reconciledObjects.push(localObj);
+            }
+          }
+
+          // Drop stale pending markers for elements that were deleted remotely
+          const removedIds = new Set<string>();
+          for (const localObj of current.objects) {
+            if (
+              !remoteById.has(localObj.id) &&
+              !unpushedNewElementIds.has(localObj.id)
+            ) {
+              removedIds.add(localObj.id);
+              delete pendingVersionById[localObj.id];
+            }
+          }
+          // Also drop deletedVersion markers for elements already deleted on server
+          for (const delId of Object.keys(deletedVersionById)) {
+            if (!remoteById.has(delId)) {
+              delete deletedVersionById[delId];
+            }
+          }
+
+          const normalized = normalizeLayerOrder(reconciledObjects);
+          const nextPendingIds = Object.keys(pendingVersionById);
+          const nextDeletedIds = Object.keys(deletedVersionById);
+          const hasLocalChanges =
+            nextPendingIds.length > 0 || nextDeletedIds.length > 0;
+
+          const nextSelectedId =
+            state.selectedObjectId &&
+            normalized.some((o) => o.id === state.selectedObjectId)
+              ? state.selectedObjectId
+              : null;
+          const nextEditingId =
+            state.editingTextObjectId &&
+            nextSelectedId === state.editingTextObjectId
+              ? state.editingTextObjectId
+              : null;
+
+          const nextPast =
+            removedIds.size > 0
+              ? state.past.map((snap) => ({
+                  ...snap,
+                  objects: snap.objects.filter((o) => !removedIds.has(o.id)),
+                }))
+              : state.past;
+          const nextFuture =
+            removedIds.size > 0
+              ? state.future.map((snap) => ({
+                  ...snap,
+                  objects: snap.objects.filter((o) => !removedIds.has(o.id)),
+                }))
+              : state.future;
+
+          const nextPage: JournalPage = {
+            ...current,
+            title: remotePage.title,
+            orderIndex: remotePage.orderIndex,
+            background: remotePage.background,
+            objects: normalized,
+            updatedAt: Math.max(current.updatedAt, remotePage.updatedAt),
+          };
+          pageToPersist = nextPage;
+          persistAsClean = !hasLocalChanges;
+
+          return {
+            activePage: nextPage,
+            past: nextPast,
+            future: nextFuture,
+            selectedObjectId: nextSelectedId,
+            editingTextObjectId: nextEditingId,
+            textInteractionState: resolveTextInteractionState(
+              nextSelectedId,
+              nextSelectedId,
+              nextEditingId
+            ),
+            pendingElementIds: nextPendingIds,
+            deletedElementIds: nextDeletedIds,
+            isDirty: hasLocalChanges,
+            saveStatus: hasLocalChanges ? state.saveStatus : 'saved',
+          };
+        });
+
+        if (pageToPersist) {
+          await (persistAsClean
+            ? savePage(pageToPersist)
+            : savePageDraft(pageToPersist));
+        }
+      } catch {
+        // Keep current local state when offline; next reconnect/open will reconcile
+      }
     },
 
     selectObject: (objectId) => {
@@ -601,6 +896,7 @@ export const useEditorStore = create<EditorState>((set, get) => {
         ...object,
         layerOrder: maxLayer + 1,
       };
+      unpushedNewElementIds.add(positioned.id);
       commitMutation(
         {
           ...current,
@@ -703,6 +999,7 @@ export const useEditorStore = create<EditorState>((set, get) => {
         0
       );
       const copy = clonePageObject(source, maxLayer + 1);
+      unpushedNewElementIds.add(copy.id);
       commitMutation(
         {
           ...current,
@@ -731,6 +1028,153 @@ export const useEditorStore = create<EditorState>((set, get) => {
           editingTextObjectId: nextEditing,
           textInteractionState: nextEditing ? 'editing' : 'unselected',
         });
+      }
+    },
+
+    deleteElementAndSync: async (objectId: string) => {
+      const current = get().activePage;
+      if (!current) return { ok: true };
+      const target = current.objects.find((obj) => obj.id === objectId);
+      if (!target) return { ok: true };
+
+      const isSyncedRemote =
+        isSupabaseConfigured() &&
+        isUuid(current.id) &&
+        isUuid(current.journalId);
+
+      if (!isSyncedRemote) {
+        get().deleteObject(objectId);
+        return { ok: true };
+      }
+
+      if (unpushedNewElementIds.has(objectId)) {
+        // Element only existed locally and was never inserted in Supabase
+        unpushedNewElementIds.delete(objectId);
+        delete pendingVersionById[objectId];
+        delete deletedVersionById[objectId];
+        let pageToPersist: JournalPage | null = null;
+        let persistAsClean = false;
+
+        set((state) => {
+          const cur = state.activePage;
+          if (!cur) return {};
+          const nextPendingIds = Object.keys(pendingVersionById);
+          const nextDeletedIds = Object.keys(deletedVersionById);
+          const hasLocalChanges =
+            nextPendingIds.length > 0 || nextDeletedIds.length > 0;
+          const clearedSel =
+            state.selectedObjectId === objectId ||
+            state.editingTextObjectId === objectId;
+          const nextPage: JournalPage = {
+            ...cur,
+            objects: normalizeLayerOrder(
+              cur.objects.filter((obj) => obj.id !== objectId)
+            ),
+            updatedAt: Date.now(),
+          };
+          pageToPersist = nextPage;
+          persistAsClean = !hasLocalChanges;
+          return {
+            activePage: nextPage,
+            pendingElementIds: nextPendingIds,
+            deletedElementIds: nextDeletedIds,
+            isDirty: hasLocalChanges,
+            saveStatus: hasLocalChanges ? 'idle' : 'saved',
+            ...(clearedSel
+              ? {
+                  selectedObjectId: null,
+                  editingTextObjectId: null,
+                  textInteractionState: 'unselected' as TextInteractionState,
+                }
+              : {}),
+          };
+        });
+        if (pageToPersist) {
+          await (persistAsClean
+            ? savePage(pageToPersist)
+            : savePageDraft(pageToPersist));
+        }
+        return { ok: true };
+      }
+
+      // Optimistically remove locally and immediately delete from Supabase
+      get().deleteObject(objectId);
+      const deleteSeq = deletedVersionById[objectId];
+      clearDraftTimer();
+
+      while (activeSyncPromise) {
+        await activeSyncPromise.catch(() => undefined);
+      }
+
+      try {
+        await deleteElementRemote(objectId, current.id);
+
+        if (deletedVersionById[objectId] === deleteSeq) {
+          delete deletedVersionById[objectId];
+        }
+
+        const latest = get();
+        if (latest.activePage?.id === current.id) {
+          const nextPendingIds = Object.keys(pendingVersionById);
+          const nextDeletedIds = Object.keys(deletedVersionById);
+          const hasLocalChanges =
+            nextPendingIds.length > 0 || nextDeletedIds.length > 0;
+
+          set({
+            pendingElementIds: nextPendingIds,
+            deletedElementIds: nextDeletedIds,
+            isDirty: hasLocalChanges,
+            saveStatus: hasLocalChanges ? 'idle' : 'saved',
+          });
+
+          const updatedPage = get().activePage;
+          if (updatedPage) {
+            await (hasLocalChanges
+              ? savePageDraft(updatedPage)
+              : savePage(updatedPage));
+          }
+        }
+        return { ok: true };
+      } catch (err) {
+        // Database deletion failed: restore element cleanly and notify caller
+        if (deletedVersionById[objectId] === deleteSeq) {
+          delete deletedVersionById[objectId];
+        }
+
+        let pageToPersist: JournalPage | null = null;
+        set((state) => {
+          const cur = state.activePage;
+          if (!cur || cur.id !== current.id) return {};
+          const alreadyPresent = cur.objects.some((o) => o.id === objectId);
+          const restoredObjects = alreadyPresent
+            ? cur.objects
+            : normalizeLayerOrder([...cur.objects, target]);
+          const nextPendingIds = Object.keys(pendingVersionById);
+          const nextDeletedIds = Object.keys(deletedVersionById);
+          const nextPage: JournalPage = {
+            ...cur,
+            objects: restoredObjects,
+          };
+          pageToPersist = nextPage;
+          return {
+            activePage: nextPage,
+            pendingElementIds: nextPendingIds,
+            deletedElementIds: nextDeletedIds,
+            isDirty: nextPendingIds.length > 0 || nextDeletedIds.length > 0,
+            saveStatus: 'error',
+          };
+        });
+        if (pageToPersist) {
+          await savePageDraft(pageToPersist);
+        }
+
+        return {
+          ok: false,
+          error:
+            err instanceof Error
+              ? err.message
+              : 'Failed to delete element from server.',
+        };
       }
     },
 
@@ -949,6 +1393,7 @@ export const useEditorStore = create<EditorState>((set, get) => {
       try {
         const uid = useLibraryStore.getState().userProfile.id;
         await upsertSingleElementRemote(page.id, target, isUuid(uid) ? uid : null);
+        unpushedNewElementIds.delete(objectId);
         if (versionAtStart !== undefined && pendingVersionById[objectId] === versionAtStart) {
           delete pendingVersionById[objectId];
         }

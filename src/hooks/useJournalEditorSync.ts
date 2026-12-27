@@ -1,4 +1,5 @@
 import { useEffect, useRef } from 'react';
+import { AppState } from 'react-native';
 import {
   DrawingCollabEvent,
   emitDrawingCollabEvent,
@@ -27,36 +28,13 @@ export function useJournalEditorSync(
     const handle = subscribePageRealtime(pageId, {
       onElementUpsert: (incomingObj) => {
         const store = useEditorStore.getState();
-        const active = store.activePage;
-        if (!active || active.id !== pageId) return;
-
-        // Ignore Realtime echoes for elements modified or deleted locally while edits are pending/syncing.
-        if (
-          store.deletedElementIds.includes(incomingObj.id) ||
-          store.pendingElementIds.includes(incomingObj.id)
-        ) {
-          return;
-        }
-
-        const exists = active.objects.some((o) => o.id === incomingObj.id);
-        const nextObjects = exists
-          ? active.objects.map((o) => (o.id === incomingObj.id ? incomingObj : o))
-          : [...active.objects, incomingObj];
-        store.applyRemotePagePatch({ objects: nextObjects });
+        if (store.activePage?.id !== pageId) return;
+        store.applyRemoteElementUpsert(incomingObj);
       },
       onElementDelete: (deletedId) => {
         const store = useEditorStore.getState();
-        const active = store.activePage;
-        if (!active || active.id !== pageId) return;
-
-        // Keep elements being edited or re-created locally (e.g. Undo / pending upsert).
-        if (store.pendingElementIds.includes(deletedId)) {
-          return;
-        }
-
-        store.applyRemotePagePatch({
-          objects: active.objects.filter((o) => o.id !== deletedId),
-        });
+        if (store.activePage?.id !== pageId) return;
+        void store.applyRemoteElementDelete(deletedId);
       },
       onPageUpdated: (pageRow) => {
         const store = useEditorStore.getState();
@@ -72,6 +50,14 @@ export function useJournalEditorSync(
           emitDrawingCollabEvent(event);
         }
       },
+      onReconnect: () => {
+        void useEditorStore.getState().reconcilePageWithRemote(pageId);
+      },
+      onSubscriptionError: (_status, err) => {
+        if (err) {
+          console.warn('[useJournalEditorSync] Realtime channel error:', err.message);
+        }
+      },
     });
 
     realtimeRef.current = handle;
@@ -83,7 +69,15 @@ export function useJournalEditorSync(
       }
     });
 
+    // Reconcile local page state with PostgreSQL when returning to foreground
+    const appStateSub = AppState.addEventListener('change', (nextState) => {
+      if (nextState === 'active') {
+        void useEditorStore.getState().reconcilePageWithRemote(pageId);
+      }
+    });
+
     return () => {
+      appStateSub.remove();
       unsubLocalCollab();
       handle.unsubscribe();
       realtimeRef.current = null;

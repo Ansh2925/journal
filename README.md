@@ -205,6 +205,7 @@ sequenceDiagram
 
 - **Atomic Server Acquisition**: `acquire_element_lock` uses `INSERT ... ON CONFLICT ON CONSTRAINT element_locks_element_id_key DO UPDATE` to guarantee only one collaborator wins concurrent selection/drag attempts; losing clients cancel active drags (`cancelDragSignal`) and show a debounced warning toast (`ElementLockToast`) with the owner's name and avatar.
 - **Heartbeat & Expiration Fallback**: Active locks renew every `10s` (`30s` TTL). If a collaborator disconnects or loses their lock, `onLockLost` disables editing, clears selection, and invokes `discardPendingElementSync` while `trg_elements_enforce_lock` rejects any unauthorized or expired server mutations.
+- **Real-Time Deletion Synchronization**: `public.elements` uses `REPLICA IDENTITY FULL` and `trg_elements_touch_page_updated_at` (`202612270001_elements_realtime_delete_sync.sql`) so PostgreSQL `DELETE` events include `page_id` for Realtime filters and advance `pages.updated_at` monotonically (preventing SQLite cache resurrection on reopen). Element deletion (`deleteElementAndSync`) deletes directly against `(id, page_id)` while holding the lock—letting `ON DELETE CASCADE` clear `element_locks` atomically and rolling back on failure—and `applyRemoteElementDelete` / `reconcilePageWithRemote` strip deleted IDs from active selection, Undo/Redo history, and SQLite across live events, foreground resume, and Realtime reconnects.
 
 ---
 
@@ -271,7 +272,7 @@ sequenceDiagram
 ### `src/store/` — Zustand State Stores
 - `useAuthStore.ts`: Active session, sign-in/sign-up actions, profile sync.
 - `useLibraryStore.ts`: Journals, pages index, local assets cache, photo import + Storage upload, sharing/member management.
-- `useEditorStore.ts`: Cache-first `openPage`, undo/redo stacks, per-element `pendingElementIds` / `deletedElementIds` tracking, serialized `runSerializedSync`, draft recovery, `commitSave`, `closeEditor`.
+- `useEditorStore.ts`: Cache-first `openPage`, undo/redo stacks, per-element `pendingElementIds` / `deletedElementIds` tracking, immediate transactional deletion (`deleteElementAndSync` with rollback), remote delete/reconnect reconciliation (`applyRemoteElementDelete`, `reconcilePageWithRemote`), serialized `runSerializedSync`, draft recovery, `commitSave`, `closeEditor`.
 
 ### `src/storage/` — Local Persistence (`expo-sqlite` + `expo-file-system`)
 - `db.ts`: SQLite initialization (`WAL` mode, foreign keys) for tables `journals`, `pages`, `local_assets`, `user_profile`, `user_preferences`, `auth_users`, `auth_sessions`, `supabase_kv`.
@@ -293,7 +294,7 @@ sequenceDiagram
   - `profiles` — User profiles linked to `auth.users`
   - `journals`, `journal_members`, `journal_settings` — Multi-user ownership, cover metadata (`cover_id`, `cover_type` in `'palette' | 'preset' | 'custom'` via `202612180001_add_journal_cover_fields.sql`), unique 6-character CSPRNG `share_code` (`^[A-Z0-9]{6}$`, NULL when `private`), membership `status` (`'active' | 'removed'`), roles (`owner`/`editor`/`viewer`), owner-protection triggers, and individual `can_edit_others`/`can_delete_others` permissions enforced by RLS (`202612240001_shared_journal_collaboration.sql`)
   - `journal_invitations`, `notifications` — Pending/accepted/declined/cancelled/expired invitations & code-based join requests, deduplicated (`dedupe_key`) activity notifications, `13` authenticated `SECURITY DEFINER` RPCs, and Realtime publication (`202612240001_shared_journal_collaboration.sql`, `202612240002_collaboration_indexes_and_legacy_rpc.sql`)
-  - `pages`, `elements`, `element_history`, `element_locks` — Persisted page documents, individual canvas rows (`text`, `image`, `sticker`, `sticky_note`, `drawing`, `decorative`), edit snapshots, and exclusive real-time element locks (`UNIQUE(element_id)`, `REPLICA IDENTITY FULL`, 30s TTL, member-only SELECT RLS, `trg_elements_enforce_lock` mutation guard, and `5` atomic lock RPCs in `202612260001_element_locks.sql` & `202612260002_fix_acquire_element_lock_conflict.sql`)
+  - `pages`, `elements`, `element_history`, `element_locks` — Persisted page documents, individual canvas rows (`text`, `image`, `sticker`, `sticky_note`, `drawing`, `decorative`) with `REPLICA IDENTITY FULL` & `trg_elements_touch_page_updated_at` (`202612270001_elements_realtime_delete_sync.sql`), edit snapshots, and exclusive real-time element locks (`UNIQUE(element_id)`, `REPLICA IDENTITY FULL`, 30s TTL, member-only SELECT RLS, `trg_elements_enforce_lock` mutation guard, and `5` atomic lock RPCs in `202612260001_element_locks.sql` & `202612260002_fix_acquire_element_lock_conflict.sql`)
   - **Storage Buckets**: Private `journal-images` (`<journalId>/<assetId>.<ext>`), `journal-covers`, and `user-avatars` protected by active-membership and invitation-participant RLS policies
 
 ---
